@@ -1,0 +1,4 @@
+# Vercel's Python runtime reads the entrypoint from here.
+# Dependencies stay in requirements.txt, which the runtime installs.
+[tool.vercel]
+entrypoint = "api.model:handler"

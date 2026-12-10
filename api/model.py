@@ -16,8 +16,9 @@ import datetime
 import tempfile
 from http.server import BaseHTTPRequestHandler
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _model import build_workbook  # noqa: E402
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
 
 TICKER_RE = re.compile(r'^[A-Z0-9&\-]{1,20}$')
 MAX_YEARS = 5
@@ -141,6 +142,7 @@ def workbook_for(ticker):
     path, hit = cached_path(ticker)
     if hit:
         return path
+    from _model import build_workbook      # imported late: needs openpyxl
     d = fetch(ticker)
     build_workbook(d['meta'], d['income'], d['balance'], d['cashflow'],
                    d['years'], path)
@@ -161,7 +163,34 @@ class handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    STATIC = {
+        '/': ('index.html', 'text/html; charset=utf-8'),
+        '/index.html': ('index.html', 'text/html; charset=utf-8'),
+        '/assets/app.css': ('assets/app.css', 'text/css; charset=utf-8'),
+        '/assets/app.js': ('assets/app.js', 'text/javascript; charset=utf-8'),
+        '/data/nse_symbols.json': ('data/nse_symbols.json', 'application/json'),
+    }
+
+    def _static(self, path):
+        rel, ctype = self.STATIC[path]
+        full = os.path.join(ROOT, rel)
+        if not os.path.exists(full):
+            return self._json(404, {'error': 'not found'})
+        with open(full, 'rb') as fh:
+            blob = fh.read()
+        self.send_response(200)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(len(blob)))
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('Cache-Control', 'public, max-age=600')
+        self.end_headers()
+        self.wfile.write(blob)
+
     def do_GET(self):
+        bare = self.path.split('?')[0]
+        if bare in self.STATIC:
+            return self._static(bare)
+
         raw = ''
         if '?' in self.path:
             from urllib.parse import parse_qs
