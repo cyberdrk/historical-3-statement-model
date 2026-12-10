@@ -132,7 +132,53 @@ def mock_fetch(ticker):
             'Financing Cash Flow': r(fin),
         },
         'years': YEARS,
+        'daily': _mock_daily(),
+        'monthly': _mock_monthly(),
+        'fy': _mock_fy(),
     }
+
+
+def _mock_daily():
+    import math, random
+    random.seed(7)
+    out, px = [], 180.0
+    d = datetime.date(YEARS[0] - 1, 4, 1)
+    while d <= datetime.date(YEARS[-1], 3, 31):
+        if d.weekday() < 5:
+            px *= (1 + random.gauss(0.0007, 0.015))
+            o = px * (1 + random.gauss(0, 0.004))
+            hi = max(o, px) * (1 + abs(random.gauss(0, 0.006)))
+            lo = min(o, px) * (1 - abs(random.gauss(0, 0.006)))
+            out.append((d, o, hi, lo, px, random.randint(400000, 9000000)))
+        d += datetime.timedelta(days=1)
+    return out
+
+
+def _mock_monthly():
+    bucket = {}
+    for d, o, hi, lo, c, v in _mock_daily():
+        bucket.setdefault((d.year, d.month), []).append((d, o, hi, lo, c, v))
+    out = []
+    for (y, m), rows in sorted(bucket.items()):
+        rows.sort(key=lambda r: r[0])
+        out.append((rows[-1][0], rows[0][1], max(r[2] for r in rows),
+                    min(r[3] for r in rows), rows[-1][4], sum(r[5] for r in rows)))
+    return out
+
+
+def _mock_fy():
+    daily = _mock_daily()
+    out = []
+    for i, y in enumerate(YEARS):
+        end = datetime.date(y, 3, 31)
+        start = datetime.date(y - 1, 4, 1)
+        upto = [r for r in daily if r[0] <= end]
+        within = [r[4] for r in daily if start <= r[0] <= end]
+        out.append({'year': y,
+                    'close': upto[-1][4] if upto else None,
+                    'avg': sum(within) / len(within) if within else None,
+                    'shares': [676.6, 676.6, 676.6, 1353.2, 1353.2][i]})
+    return out
 
 
 class Router(SimpleHTTPRequestHandler, api.handler):

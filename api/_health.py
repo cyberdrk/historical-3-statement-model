@@ -59,10 +59,30 @@ def probe():
     meta = {'ticker': 'HEALTH.NS', 'name': 'Health probe', 'basis': 'probe',
             'source': 'built in', 'pulled': 'n/a'}
 
-    path = os.path.join(tempfile.gettempdir(), 'health.xlsx')
-    build_workbook(meta, income, balance, cash, YEARS, path)
+    import datetime as _dt
+    daily = []
+    d = _dt.date(YEARS[0] - 1, 4, 1)
+    px = 100.0
+    while d <= _dt.date(YEARS[-1], 3, 31):
+        if d.weekday() < 5:
+            px *= 1.0004
+            daily.append((d, px, px * 1.01, px * 0.99, px, 100000))
+        d += _dt.timedelta(days=1)
+    monthly, bucket = [], {}
+    for row in daily:
+        bucket.setdefault((row[0].year, row[0].month), []).append(row)
+    for _k, rows in sorted(bucket.items()):
+        monthly.append((rows[-1][0], rows[0][1], max(r[2] for r in rows),
+                        min(r[3] for r in rows), rows[-1][4], sum(r[5] for r in rows)))
+    fy = [{'year': y, 'close': 100.0 + y, 'avg': 99.0 + y, 'shares': 100.0}
+          for y in YEARS]
 
-    ws = load_workbook(path)['Model']
+    path = os.path.join(tempfile.gettempdir(), 'health.xlsx')
+    build_workbook(meta, income, balance, cash, YEARS, path,
+                   daily=daily, monthly=monthly, fy=fy)
+
+    wb = load_workbook(path)
+    ws = wb['Model']
     band_fill = band_fmt = None
     checks, labels = [], []
     for r in range(1, ws.max_row + 1):
@@ -85,6 +105,8 @@ def probe():
         'checks': checks,
         'shares_label': next((l for l in labels if 'hares' in l), None),
         'rows': ws.max_row,
+        'sheets': wb.sheetnames,
+        'price_charts': len(wb['Prices']._charts) if 'Prices' in wb.sheetnames else 0,
         'symbols': symbol_count(),
     }
 

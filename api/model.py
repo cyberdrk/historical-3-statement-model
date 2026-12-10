@@ -118,6 +118,45 @@ def fiscal_years(frames, required):
     return sorted(seen)[-MAX_YEARS:]
 
 
+def price_series(yt, years):
+    """Daily OHLCV, a monthly roll-up, and the per-financial-year price points."""
+    try:
+        h = yt.history(period='6y', interval='1d', auto_adjust=False)
+    except Exception:
+        return [], [], []
+    if h is None or getattr(h, 'empty', True):
+        return [], [], []
+
+    daily = []
+    for ts, row in h.iterrows():
+        try:
+            daily.append((ts.date(), float(row['Open']), float(row['High']),
+                          float(row['Low']), float(row['Close']), float(row['Volume'])))
+        except (TypeError, ValueError, KeyError):
+            continue
+
+    monthly, bucket = [], {}
+    for d, o, hi, lo, c, v in daily:
+        bucket.setdefault((d.year, d.month), []).append((d, o, hi, lo, c, v))
+    for (y, m), rows in sorted(bucket.items()):
+        rows.sort(key=lambda r: r[0])
+        monthly.append((rows[-1][0], rows[0][1], max(r[2] for r in rows),
+                        min(r[3] for r in rows), rows[-1][4], sum(r[5] for r in rows)))
+
+    fy = []
+    for y in years:
+        end = datetime.date(y, 3, 31)
+        start = datetime.date(y - 1, 4, 1)
+        upto = [r for r in daily if r[0] <= end]
+        within = [r[4] for r in daily if start <= r[0] <= end]
+        fy.append({
+            'year': y,
+            'close': upto[-1][4] if upto else None,
+            'avg': (sum(within) / len(within)) if within else None,
+        })
+    return daily, monthly, fy
+
+
 def fetch(ticker):
     import yfinance as yf
     yt = yf.Ticker(ticker + '.NS')
@@ -149,7 +188,16 @@ def fetch(ticker):
                 income['Basic Average Shares'] = dict(balance[label])
                 break
 
+    daily, monthly, fy = price_series(yt, years)
+    shares_pit = balance.get('Ordinary Shares Number') or balance.get('Share Issued') or {}
+    for row in fy:
+        v = shares_pit.get(row['year'])
+        row['shares'] = (float(v) / 1e7) if v else None
+
     return {
+        'daily': daily,
+        'monthly': monthly,
+        'fy': fy,
         'meta': {
             'ticker': ticker + '.NS',
             'name': name,
@@ -181,7 +229,8 @@ def workbook_for(ticker):
     from _model import build_workbook      # deferred: needs openpyxl
     d = fetch(ticker)
     build_workbook(d['meta'], d['income'], d['balance'], d['cashflow'],
-                   d['years'], path)
+                   d['years'], path,
+                   daily=d.get('daily'), monthly=d.get('monthly'), fy=d.get('fy'))
     return path
 
 

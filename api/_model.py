@@ -188,7 +188,8 @@ class Sheet:
 
 # ------------------------------------------------------------------- builder
 
-def build_workbook(meta, income, balance, cashflow, years, out_path):
+def build_workbook(meta, income, balance, cashflow, years, out_path,
+                   daily=None, monthly=None, fy=None):
     wb = Workbook()
     ws = wb.active
     ws.title = 'Model'
@@ -540,5 +541,300 @@ def build_workbook(meta, income, balance, cashflow, years, out_path):
             f'C{r}:{lastcol}{r}',
             CellIsRule(operator='equal', formula=['0'], font=Font(color=GREEN)))
 
+    if daily or fy:
+        add_prices_sheet(wb, years, daily or [], monthly or [])
+        V = add_valuation_sheet(wb, years, fy or [], s.R, meta)
+        add_summary_sheet(wb, years, s.R, V, meta, daily or [])
+        wb.move_sheet('Summary', offset=-(len(wb.sheetnames) - 1))
+
     wb.save(out_path)
     return out_path
+
+
+# ============================================================ market sheets
+
+def _periods(ws, years, row, label, master=None):
+    """The navy band with 31 March period headers, for a sheet of its own."""
+    last = 2 + len(years)
+    for col in range(2, last + 1):
+        c = ws.cell(row, col)
+        c.fill = PatternFill('solid', fgColor=NAVY)
+        c.font = Font(bold=True, size=10, color=WHITE)
+    ws.cell(row, 2).value = label
+    for i in range(len(years)):
+        c = ws.cell(row, 3 + i)
+        if master is None:
+            c.value = (datetime.date(years[0], 3, 31) if i == 0
+                       else f'=EOMONTH({get_column_letter(2 + i)}{row},12)')
+        else:
+            c.value = f'={get_column_letter(3 + i)}${master}'
+        c.number_format = DATEF
+        c.alignment = Alignment(horizontal='right')
+    return row
+
+
+def add_prices_sheet(wb, years, daily, monthly):
+    ws = wb.create_sheet('Prices')
+    ws.sheet_view.showGridLines = False
+    ws.sheet_properties.tabColor = NAVY
+
+    c = ws.cell(2, 2, 'Price and volume')
+    c.font = Font(bold=True, size=14, color=INK)
+    ws.cell(3, 2, 'Daily close and volume from the data source. Monthly candles are '
+                  'built from the daily series.').font = Font(size=9, color=NOTE)
+
+    for j, h in enumerate(['Month end', 'Open', 'High', 'Low', 'Close', 'Volume']):
+        c = ws.cell(5, 2 + j, h)
+        c.fill = PatternFill('solid', fgColor=NAVY)
+        c.font = Font(bold=True, size=10, color=WHITE)
+    for i, (d, o, hi, lo, cl, v) in enumerate(monthly):
+        r = 6 + i
+        ws.cell(r, 2, d).number_format = DATEF.replace('"A"', '')
+        for j, val in enumerate([o, hi, lo, cl]):
+            ws.cell(r, 3 + j, round(val, 2)).number_format = '#,##0.00'
+        ws.cell(r, 7, int(v)).number_format = '#,##0'
+    mlast = 5 + len(monthly)
+
+    if len(monthly) >= 2:
+        from openpyxl.chart import StockChart, BarChart, Reference
+        from openpyxl.chart.axis import ChartLines
+        from openpyxl.chart.updown_bars import UpDownBars
+
+        ch = StockChart()
+        ch.add_data(Reference(ws, min_col=3, max_col=6, min_row=5, max_row=mlast),
+                    titles_from_data=True)
+        ch.set_categories(Reference(ws, min_col=2, min_row=6, max_row=mlast))
+        for ser in ch.series:
+            ser.graphicalProperties.line.noFill = True
+        ch.hiLowLines = ChartLines()
+        ch.upDownBars = UpDownBars()
+        ch.title = 'Monthly candles'
+        ch.y_axis.title = 'Price'
+        ch.y_axis.majorGridlines = None
+        ch.height, ch.width = 9.5, 26
+
+        vol = BarChart()
+        vol.add_data(Reference(ws, min_col=7, min_row=5, max_row=mlast),
+                     titles_from_data=True)
+        vol.set_categories(Reference(ws, min_col=2, min_row=6, max_row=mlast))
+        vol.y_axis.axId = 300
+        vol.y_axis.title = 'Volume'
+        vol.y_axis.majorGridlines = None
+        ch.y_axis.crosses = 'max'
+        ch += vol
+        ws.add_chart(ch, 'I5')
+
+    start = mlast + 3
+    ws.cell(start, 2, 'Daily series').font = Font(bold=True, size=11, color=NAVY)
+    for j, h in enumerate(['Date', 'Open', 'High', 'Low', 'Close', 'Volume']):
+        c = ws.cell(start + 1, 2 + j, h)
+        c.fill = PatternFill('solid', fgColor=NAVY)
+        c.font = Font(bold=True, size=10, color=WHITE)
+    for i, (d, o, hi, lo, cl, v) in enumerate(daily):
+        r = start + 2 + i
+        ws.cell(r, 2, d).number_format = 'dd-mmm-yy'
+        for j, val in enumerate([o, hi, lo, cl]):
+            ws.cell(r, 3 + j, round(val, 2)).number_format = '#,##0.00'
+        ws.cell(r, 7, int(v)).number_format = '#,##0'
+
+    ws.column_dimensions['A'].width = 6
+    ws.column_dimensions['B'].width = 14
+    for col in 'CDEFG':
+        ws.column_dimensions[col].width = 12
+    ws.freeze_panes = ws.cell(6, 3)
+    return ws
+
+
+def _vrow(ws, r, label, fmt=NUM, indent=1, bold=False, italic=False,
+          colour=INK, fill=None):
+    c = ws.cell(r, 2, ('    ' * indent) + label)
+    c.font = Font(bold=bold, italic=italic, size=10, color=INK)
+    return c
+
+
+def add_valuation_sheet(wb, years, fy, R, meta):
+    """Market cap, enterprise value and the multiples, shown as a build-up."""
+    ws = wb.create_sheet('Valuation')
+    ws.sheet_view.showGridLines = False
+    ws.sheet_properties.tabColor = NAVY
+    n = len(years)
+    cols = [(3 + i, get_column_letter(3 + i)) for i in range(n)]
+    M = lambda key, col: f"'Model'!{col}{R[key]}"      # noqa: E731
+
+    ws.cell(2, 2, 'Valuation').font = Font(bold=True, size=14, color=INK)
+    ws.cell(3, 2, 'Share price multiplied by the share count on the balance sheet '
+                  'date. The average column uses the mean close over the financial '
+                  'year, which is less exposed to one day of market mood.'
+            ).font = Font(size=9, color=NOTE)
+    ws.cell(4, 2, 'All figures in Rs crore unless marked. Blue is from the data '
+                  'source, black is calculated.').font = Font(size=9, color=NOTE)
+
+    row = 6
+    master = _periods(ws, years, row, 'MARKET CAPITALISATION')
+    row += 1
+    V = {}
+
+    def data(key, label, vals, fmt=NUM, indent=1):
+        nonlocal row
+        _vrow(ws, row, label, indent=indent)
+        for ci, _ in cols:
+            c = ws.cell(row, ci, vals[ci - 3])
+            c.number_format = fmt
+            c.font = Font(size=10, color=INPUT)
+        V[key] = row
+        row += 1
+
+    def calc(key, label, tpl, fmt=NUM, indent=0, bold=True, italic=False, total=False):
+        nonlocal row
+        _vrow(ws, row, label, indent=indent, bold=bold, italic=italic)
+        for ci, cl in cols:
+            c = ws.cell(row, ci, '=' + tpl.format(c=cl, **{k: f'{cl}{v}' for k, v in V.items()}))
+            c.number_format = fmt
+            c.font = Font(bold=bold, italic=italic, size=10, color=INK)
+            if total:
+                c.border = TOP
+        if total:
+            ws.cell(row, 2).border = TOP
+        V[key] = row
+        row += 1
+
+    def band(label):
+        nonlocal row
+        row += 1
+        _periods(ws, years, row, label, master=master)
+        row += 1
+
+    data('px', 'Share price at 31 March (Rs)', [f.get('close') for f in fy], fmt='#,##0.00')
+    data('pxavg', 'Average share price over the year (Rs)', [f.get('avg') for f in fy], fmt='#,##0.00')
+    data('sh', 'Shares outstanding (crore)', [f.get('shares') for f in fy])
+    calc('mcap', 'Market capitalisation', '{px}*{sh}', total=True)
+    calc('mcapavg', 'Market capitalisation on average price', '{pxavg}*{sh}', total=True)
+
+    band('ENTERPRISE VALUE')
+    calc('debt', 'Total debt', M('v_debt', '{c}'), bold=False, indent=1)
+    calc('cash', 'Less cash and current investments',
+         '-(' + M('cash', '{c}') + '+' + M('sti', '{c}') + ')', bold=False, indent=1)
+    calc('mi', 'Minority interest', M('mi', '{c}'), bold=False, indent=1)
+    calc('ev', 'Enterprise value', '{mcap}+{debt}+{cash}+{mi}', total=True)
+    calc('evavg', 'Enterprise value on average price',
+         '{mcapavg}+{debt}+{cash}+{mi}', total=True)
+
+    band('THE DENOMINATORS')
+    calc('rev', 'Revenue', M('rev', '{c}'), bold=False, indent=1)
+    calc('ebitda', 'EBITDA', M('ebitda', '{c}'), bold=False, indent=1)
+    calc('pat', 'Profit after tax', M('pat', '{c}'), bold=False, indent=1)
+    calc('bv', 'Book value of equity', M('te', '{c}'), bold=False, indent=1)
+
+    band('MULTIPLES')
+    calc('evebitda', 'EV / EBITDA', 'IF(N({ebitda})<=0,"n.m.",{ev}/{ebitda})',
+         fmt=MULT, italic=True, bold=True)
+    calc('evebitda_a', 'EV / EBITDA on average price',
+         'IF(N({ebitda})<=0,"n.m.",{evavg}/{ebitda})', fmt=MULT, italic=True,
+         bold=False, indent=1)
+    calc('mcs', 'Market cap / sales', 'IF(N({rev})<=0,"n.m.",{mcap}/{rev})',
+         fmt=MULT, italic=True, bold=True)
+    calc('mcs_a', 'Market cap / sales on average price',
+         'IF(N({rev})<=0,"n.m.",{mcapavg}/{rev})', fmt=MULT, italic=True,
+         bold=False, indent=1)
+    calc('pe', 'Price to earnings', 'IF(N({pat})<=0,"n.m.",{mcap}/{pat})',
+         fmt=MULT, italic=True, bold=True)
+    calc('pe_a', 'Price to earnings on average price',
+         'IF(N({pat})<=0,"n.m.",{mcapavg}/{pat})', fmt=MULT, italic=True,
+         bold=False, indent=1)
+    calc('pb', 'Price to book', 'IF(N({bv})<=0,"n.m.",{mcap}/{bv})',
+         fmt=MULT, italic=True, bold=True)
+
+    ws.cell(row + 1, 2,
+            'Market capitalisation uses the share count on the balance sheet date. '
+            'Earnings per share elsewhere uses the weighted average diluted count. '
+            'They are different numbers and each is used where it belongs.'
+            ).font = Font(size=9, italic=True, color=NOTE)
+
+    ws.column_dimensions['A'].width = 6
+    ws.column_dimensions['B'].width = 56
+    for i in range(n):
+        ws.column_dimensions[get_column_letter(3 + i)].width = 10.63
+    ws.freeze_panes = ws.cell(master + 1, 3)
+    return V
+
+
+def add_summary_sheet(wb, years, R, V, meta, daily):
+    """The metrics a reader wants before they open anything else."""
+    ws = wb.create_sheet('Summary')
+    ws.sheet_view.showGridLines = False
+    ws.sheet_properties.tabColor = NAVY
+    last = get_column_letter(2 + len(years))
+
+    ws.cell(2, 2, meta.get('name') or meta['ticker']).font = Font(bold=True, size=16, color=INK)
+    ws.cell(3, 2, f"{meta['ticker']}  |  {meta.get('basis','')}").font = Font(size=9, color=NOTE)
+    ws.cell(4, 2, f"Source: {meta.get('source','')}  |  Pulled {meta.get('pulled','')}"
+            ).font = Font(size=9, color=NOTE)
+
+    def band(r, text):
+        for col in (2, 3):
+            c = ws.cell(r, col)
+            c.fill = PatternFill('solid', fgColor=NAVY)
+            c.font = Font(bold=True, size=10, color=WHITE)
+        ws.cell(r, 2).value = text
+
+    def line(r, label, formula, fmt=NUM, italic=False):
+        ws.cell(r, 2, '    ' + label).font = Font(size=10, color=INK)
+        c = ws.cell(r, 3, formula)
+        c.number_format = fmt
+        c.font = Font(bold=True, italic=italic, size=10, color=INK)
+        c.alignment = Alignment(horizontal='right')
+
+    window = [d for d in daily][-252:]
+    hi = round(max(d[2] for d in window), 2) if window else None
+    lo = round(min(d[3] for d in window), 2) if window else None
+    r = 6
+    band(r, 'MARKET'); r += 1
+    line(r, 'Share price at 31 March (Rs)', f"='Valuation'!{last}{V['px']}", '#,##0.00'); r += 1
+    line(r, 'Market capitalisation', f"='Valuation'!{last}{V['mcap']}"); r += 1
+    line(r, 'Enterprise value', f"='Valuation'!{last}{V['ev']}"); r += 1
+    line(r, '52-week high (Rs)', hi, '#,##0.00'); r += 1
+    line(r, '52-week low (Rs)', lo, '#,##0.00'); r += 1
+
+    r += 1
+    band(r, 'VALUATION'); r += 1
+    for lab, key, fmt in [('Price to earnings', 'pe', MULT),
+                          ('EV / EBITDA', 'evebitda', MULT),
+                          ('Market cap / sales', 'mcs', MULT),
+                          ('Price to book', 'pb', MULT)]:
+        line(r, lab, f"='Valuation'!{last}{V[key]}", fmt, italic=True); r += 1
+
+    r += 1
+    band(r, 'RETURNS AND MARGINS'); r += 1
+    for lab, key, fmt in [('Return on equity', 'r_roe', PCT),
+                          ('Return on capital employed', 'r_roce', PCT),
+                          ('EBITDA margin', 'ebitdam', PCT),
+                          ('Net margin', 'npm', PCT),
+                          ('Effective tax rate', 'etr', PCT)]:
+        line(r, lab, f"='Model'!{last}{R[key]}", fmt, italic=True); r += 1
+
+    r += 1
+    band(r, 'BALANCE SHEET'); r += 1
+    for lab, key, fmt in [('Net debt', 'v_net', NUM),
+                          ('Net debt to equity', 'v_nde', MULT),
+                          ('Net debt to EBITDA', 'v_nde2', MULT),
+                          ('Interest cover on EBIT', 'v_ic1', MULT),
+                          ('Current ratio', 'l_cr', MULT)]:
+        line(r, lab, f"='Model'!{last}{R[key]}", fmt, italic=(fmt != NUM)); r += 1
+
+    r += 1
+    band(r, 'GROWTH, WHOLE PERIOD'); r += 1
+    for lab, key in [('Revenue CAGR', 'p_rev'), ('EBITDA CAGR', 'p_ebitda'),
+                     ('Profit after tax CAGR', 'p_pat')]:
+        line(r, lab, f"='Model'!{last}{R[key]}", PCT, italic=True); r += 1
+
+    r += 1
+    band(r, 'PER SHARE'); r += 1
+    for lab, key in [('Earnings per share (Rs)', 'eps'),
+                     ('Book value per share (Rs)', 'bvps'),
+                     ('Dividend per share (Rs)', 'dps')]:
+        line(r, lab, f"='Model'!{last}{R[key]}", PS); r += 1
+
+    ws.column_dimensions['A'].width = 6
+    ws.column_dimensions['B'].width = 44
+    ws.column_dimensions['C'].width = 18
+    return ws
