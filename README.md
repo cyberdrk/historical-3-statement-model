@@ -166,6 +166,30 @@ relying on any number in the sheet.
   service. For a free personal tool the risk is low. Switch to a paid Indian API before
   charging for this or putting it behind a brand.
 
+## Is the output trustworthy
+
+Trust it at the level it is built for, which is a reconciled first pass, not a
+filing-grade diligence model.
+
+**What is proven inside the file.** Every subtotal on all three statements ties to
+the subtotal the source reports, and eleven check rows prove it. The cash flow is
+also rebuilt from balance sheet movements alone, and that derived version must equal
+the movement in cash, because the balance sheet balances. Check k7 is that identity.
+
+**What is approximate.** The individual line items are Yahoo's normalisation of Ind AS
+into a US-shaped template. Cost splits are indicative. Revenue can sit several percent
+below the figure in the company's own release: on Indian Hotels FY25 the source says
+8,041 crore against a reported headline of 8,565 crore. Residual lines are buckets,
+not line items.
+
+**What the derived cash flow adds.** Where the derived split differs from the reported
+split, the sheet shows the gap by section instead of hiding it. Those differences are
+currency translation, acquisitions, lease recognition and disposals netted inside
+capex. A large gap is a signal that the section totals are not comparable with a peer.
+
+**What would make it filing-grade.** Reading the company's own filings rather than a
+normalised feed. That needs a licensed data source.
+
 ## Roadmap
 
 1. Standalone against consolidated, with a fallback to whichever the source has. Needs a

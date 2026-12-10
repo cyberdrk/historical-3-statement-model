@@ -353,6 +353,98 @@ def build_workbook(meta, income, balance, cashflow, years, out_path,
     s.calc('open', 'Opening cash', '{c}#a_cash0#', bold=False)
     s.calc('close', 'Closing cash', s.total_of(['netchg', 'fx', 'open']), total=True)
 
+    # ============================ cash flow derived from the balance sheet
+    # Every line below is the movement in a balance sheet account, or a link to
+    # the P&L. Nothing is taken from the source's cash flow statement. Because
+    # the balance sheet balances, these lines must sum to the movement in cash.
+    # That identity is check k7, and it is what makes this an articulated model
+    # rather than three statements printed next to each other.
+    s.head('CASH FLOW DERIVED FROM THE BALANCE SHEET')
+    s.note('Built from balance sheet movements, not read off the source. The first '
+           'year has no prior balance sheet, so it is blank. Differences against '
+           'the reported cash flow are shown below, not hidden.')
+
+    s.sub('Operating')
+    s.calc('x_pat', 'Profit after tax (from the P&L)', '{c}#pat#',
+           bold=False, indent=1, first_col=1)
+    s.calc('x_dep', 'Depreciation and amortisation added back', '-{c}#dep#',
+           bold=False, indent=1, first_col=1)
+    s.calc('x_recv', 'Less increase in trade receivables', '-({c}#recv#-{p}#recv#)',
+           bold=False, indent=1, first_col=1)
+    s.calc('x_inv', 'Less increase in inventories', '-({c}#inv#-{p}#inv#)',
+           bold=False, indent=1, first_col=1)
+    s.calc('x_othca', 'Less increase in other current assets',
+           '-({c}#othca#-{p}#othca#)', bold=False, indent=1, first_col=1)
+    s.calc('x_pay', 'Add increase in trade payables', '({c}#pay#-{p}#pay#)',
+           bold=False, indent=1, first_col=1)
+    s.calc('x_othcl', 'Add increase in other current liabilities',
+           '({c}#othcl#-{p}#othcl#)', bold=False, indent=1, first_col=1)
+    s.calc('x_ocf', 'DERIVED CASH FLOW FROM OPERATIONS',
+           s.total_of(['x_pat', 'x_dep', 'x_recv', 'x_inv', 'x_othca',
+                       'x_pay', 'x_othcl']), total=True, first_col=1)
+
+    s.sub('Investing')
+    s.calc('x_capex', 'Capital expenditure (movement in net PPE plus depreciation)',
+           '-(({c}#ppe#-{p}#ppe#)+(-{c}#dep#))', bold=False, indent=1, first_col=1)
+    s.calc('x_gw', 'Less increase in goodwill and intangibles',
+           '-({c}#gw#-{p}#gw#)', bold=False, indent=1, first_col=1)
+    s.calc('x_ltinv', 'Less increase in long term investments',
+           '-({c}#ltinv#-{p}#ltinv#)', bold=False, indent=1, first_col=1)
+    s.calc('x_sti', 'Less increase in current investments',
+           '-({c}#sti#-{p}#sti#)', bold=False, indent=1, first_col=1)
+    s.calc('x_othnca', 'Less increase in other non-current assets',
+           '-({c}#othnca#-{p}#othnca#)', bold=False, indent=1, first_col=1)
+    s.calc('x_icf', 'DERIVED CASH FLOW FROM INVESTING',
+           s.total_of(['x_capex', 'x_gw', 'x_ltinv', 'x_sti', 'x_othnca']),
+           total=True, first_col=1)
+
+    s.sub('Financing')
+    s.calc('x_debt', 'Increase in borrowings',
+           '(({c}#stdebt#+{c}#ltdebt#)-({p}#stdebt#+{p}#ltdebt#))',
+           bold=False, indent=1, first_col=1)
+    s.calc('x_eq', 'Increase in share capital and other reserves',
+           '(({c}#cap#+{c}#otheq#)-({p}#cap#+{p}#otheq#))',
+           bold=False, indent=1, first_col=1)
+    s.calc('x_mi', 'Increase in minority interest', '({c}#mi#-{p}#mi#)',
+           bold=False, indent=1, first_col=1)
+    s.calc('x_othncl', 'Increase in other non-current liabilities',
+           '({c}#othncl#-{p}#othncl#)', bold=False, indent=1, first_col=1)
+    s.calc('x_div', 'Dividends and other distributions (profit less retained)',
+           '-({c}#pat#-({c}#res#-{p}#res#))', bold=False, indent=1, first_col=1)
+    s.calc('x_fin', 'DERIVED CASH FLOW FROM FINANCING',
+           s.total_of(['x_debt', 'x_eq', 'x_mi', 'x_othncl', 'x_div']),
+           total=True, first_col=1)
+
+    s.calc('x_net', 'DERIVED NET CHANGE IN CASH',
+           s.total_of(['x_ocf', 'x_icf', 'x_fin']), total=True, first_col=1)
+    s.calc('x_bs', 'Movement in balance sheet cash', '({c}#cash#-{p}#cash#)',
+           bold=True, first_col=1)
+
+    s.sub('How the derived split differs from the reported split')
+    s.note('These three lines sum to zero by construction, because both versions '
+           'end at the same movement in cash. They show where the source put an '
+           'item in a different section: treasury investments moved between '
+           'operating and investing, currency translation on overseas subsidiaries, '
+           'assets arriving through an acquisition, and disposals netted inside '
+           'capex. Large figures here mean the section totals are not comparable '
+           'with a peer whose source classified differently.')
+    s.calc('x_do', 'Derived less reported, operating',
+           'ROUND({c}#x_ocf#-{c}#ocf#,2)', bold=False, indent=1,
+           first_col=1, fill=PLUGFILL)
+    s.calc('x_di', 'Derived less reported, investing',
+           'ROUND({c}#x_icf#-{c}#icf#,2)', bold=False, indent=1,
+           first_col=1, fill=PLUGFILL)
+    s.calc('x_df', 'Derived less reported, financing',
+           'ROUND({c}#x_fin#-{c}#fin#,2)', bold=False, indent=1,
+           first_col=1, fill=PLUGFILL)
+    s.calc('x_dt', 'Sums to zero by construction',
+           'ROUND({c}#x_do#+{c}#x_di#+{c}#x_df#,2)', bold=True,
+           total=True, first_col=1)
+    s.calc('x_dpc', 'Largest section difference as a share of revenue',
+           'IF(N({c}#rev#)=0,"",MAX(ABS({c}#x_do#),ABS({c}#x_di#),'
+           'ABS({c}#x_df#))/{c}#rev#)',
+           bold=False, indent=1, italic=True, fmt=PCT, first_col=1)
+
     # ================================================================ checks
     s.head('CHECKS   every row must read zero')
     s.calc('k0a', 'EBITDA ties to source reported EBITDA',
@@ -375,7 +467,9 @@ def build_workbook(meta, income, balance, cashflow, years, out_path,
            'ROUND({c}#close#-{c}#a_cash1#,2)')
     s.calc('k6', 'Closing cash ties to balance sheet cash',
            'ROUND({c}#close#-{c}#cash#,2)')
-    checks = ['k0a', 'k0b', 'k0c', 'k0d', 'k1', 'k2', 'k3', 'k4', 'k5', 'k6']
+    s.calc('k7', 'ARTICULATION: derived cash flow equals the movement in cash',
+           'ROUND({c}#x_net#-{c}#x_bs#,2)', first_col=1)
+    checks = ['k0a', 'k0b', 'k0c', 'k0d', 'k1', 'k2', 'k3', 'k4', 'k5', 'k6', 'k7']
     s.note('A non-zero figure means the source data itself does not reconcile. '
            'The gap is shown rather than hidden. Check the company filing before relying on it.')
 
@@ -544,6 +638,7 @@ def build_workbook(meta, income, balance, cashflow, years, out_path,
     if daily or fy:
         add_prices_sheet(wb, years, daily or [], monthly or [])
         V = add_valuation_sheet(wb, years, fy or [], s.R, meta)
+        add_analysis_sheet(wb, years, s.R, V, meta)
         add_summary_sheet(wb, years, s.R, V, meta, daily or [])
         wb.move_sheet('Summary', offset=-(len(wb.sheetnames) - 1))
 
@@ -838,3 +933,315 @@ def add_summary_sheet(wb, years, R, V, meta, daily):
     ws.column_dimensions['B'].width = 44
     ws.column_dimensions['C'].width = 18
     return ws
+
+
+def add_analysis_sheet(wb, years, R, V, meta):
+    """Scores and flags, every one of them a visible formula.
+
+    Nothing here is computed in Python and pasted in. Each cell can be traced
+    back to a line on the Model sheet, which is the only way a number in a
+    model earns trust.
+    """
+    ws = wb.create_sheet('Analysis')
+    ws.sheet_view.showGridLines = False
+    ws.sheet_properties.tabColor = NAVY
+    n = len(years)
+    cols = [(3 + i, get_column_letter(3 + i)) for i in range(n)]
+    A = {}
+
+    ws.cell(2, 2, 'Financial analysis').font = Font(bold=True, size=14, color=INK)
+    ws.cell(3, 2, 'Piotroski, Altman and Beneish, a trend table and threshold '
+                  'flags. Every figure is a formula over the Model sheet.'
+            ).font = Font(size=9, color=NOTE)
+    ws.cell(4, 2, 'Tests that compare one year with the year before are blank in '
+                  'the first year.').font = Font(size=9, color=NOTE)
+
+    row = 6
+    master = _periods(ws, years, row, 'PIOTROSKI F-SCORE')
+    row += 1
+
+    def M(key, col='{c}'):
+        return f"'Model'!{col}{R[key]}"
+
+    def VAL(key, col='{c}'):
+        return f"'Valuation'!{col}{V[key]}"
+
+    def calc(key, label, tpl, fmt=NUM, indent=1, bold=False, italic=False,
+             total=False, first=0, fill=None):
+        nonlocal row
+        c = ws.cell(row, 2, ('    ' * indent) + label)
+        c.font = Font(bold=bold, italic=italic, size=10, color=INK)
+        for i, (ci, cl) in enumerate(cols):
+            if i < first:
+                continue
+            prev = get_column_letter(ci - 1)
+            body = tpl.format(c=cl, p=prev,
+                              **{k: f'{cl}{v}' for k, v in A.items()},
+                              **{'p_' + k: f'{prev}{v}' for k, v in A.items()})
+            cell = ws.cell(row, ci, '=' + body)
+            cell.number_format = fmt
+            cell.font = Font(bold=bold, italic=italic, size=10, color=INK)
+            if fill:
+                cell.fill = PatternFill('solid', fgColor=fill)
+            if total:
+                cell.border = TOP
+        if total:
+            ws.cell(row, 2).border = TOP
+        A[key] = row
+        row += 1
+
+    def band(label):
+        nonlocal row
+        row += 1
+        _periods(ws, years, row, label, master=master)
+        row += 1
+
+    def note(text):
+        nonlocal row
+        ws.cell(row, 2, text).font = Font(size=9, italic=True, color=NOTE)
+        row += 1
+
+    BIN = '0;;"-"'
+
+    # ------------------------------------------------------- Piotroski
+    note('    Nine binary tests. One point each. Seven or more is strong, '
+         'three or fewer is weak.')
+    calc('roa', 'Return on assets', f"IF(N({M('ta')})=0,0,{M('pat')}/{M('ta')})",
+         fmt=PCT, italic=True)
+    calc('f1', '1  Return on assets positive', 'IF({roa}>0,1,0)', fmt=BIN)
+    calc('f2', '2  Operating cash flow positive', f"IF({M('ocf')}>0,1,0)", fmt=BIN)
+    calc('f3', '3  Return on assets improved', 'IF({roa}>{p_roa},1,0)', fmt=BIN, first=1)
+    calc('f4', '4  Operating cash flow above profit after tax',
+         f"IF({M('ocf')}>{M('pat')},1,0)", fmt=BIN)
+    calc('f5', '5  Long term debt to assets fell',
+         f"IF(N({M('ta')})=0,0,IF({M('ltdebt')}/{M('ta')}<"
+         f"{M('ltdebt', '{p}')}/{M('ta', '{p}')},1,0))", fmt=BIN, first=1)
+    calc('f6', '6  Current ratio improved',
+         f"IF({M('l_cr')}>{M('l_cr', '{p}')},1,0)", fmt=BIN, first=1)
+    calc('f7', '7  No new shares issued',
+         f"IF({M('sh')}<={M('sh', '{p}')}*1.001,1,0)", fmt=BIN, first=1)
+    calc('f8', '8  Gross margin improved',
+         f"IF({M('gm')}>{M('gm', '{p}')},1,0)", fmt=BIN, first=1)
+    calc('f9', '9  Asset turnover improved',
+         f"IF({M('d_turn')}>{M('d_turn', '{p}')},1,0)", fmt=BIN, first=1)
+    calc('fscore', 'F-SCORE OUT OF 9',
+         '{f1}+{f2}+{f3}+{f4}+{f5}+{f6}+{f7}+{f8}+{f9}',
+         fmt='0', bold=True, indent=0, total=True, first=1)
+    calc('fverdict', 'Reading',
+         'IF({fscore}>=7,"Strong",IF({fscore}>=4,"Middling","Weak"))',
+         fmt='General', indent=1, italic=True, first=1)
+
+    # ----------------------------------------------------------- Altman
+    band('ALTMAN Z-SCORE')
+    note('    Z is built for listed manufacturers. Z double prime drops the sales '
+         'term and suits services, hotels and emerging markets. Read the one that '
+         'fits the company.')
+    calc('z1', 'Working capital / total assets',
+         f"IF(N({M('ta')})=0,0,({M('tca')}-{M('tcl')})/{M('ta')})", fmt='0.000')
+    calc('z2', 'Retained earnings / total assets',
+         f"IF(N({M('ta')})=0,0,{M('res')}/{M('ta')})", fmt='0.000')
+    calc('z3', 'EBIT / total assets',
+         f"IF(N({M('ta')})=0,0,{M('ebit')}/{M('ta')})", fmt='0.000')
+    calc('z4', 'Market value of equity / total liabilities',
+         f"IF(N({M('tl')})=0,0,{VAL('mcap')}/{M('tl')})", fmt='0.000')
+    calc('z4b', 'Book value of equity / total liabilities',
+         f"IF(N({M('tl')})=0,0,{M('te')}/{M('tl')})", fmt='0.000')
+    calc('z5', 'Sales / total assets',
+         f"IF(N({M('ta')})=0,0,{M('rev')}/{M('ta')})", fmt='0.000')
+    calc('zscore', 'Z-SCORE, listed manufacturer',
+         '1.2*{z1}+1.4*{z2}+3.3*{z3}+0.6*{z4}+1*{z5}',
+         fmt='0.00', bold=True, indent=0, total=True)
+    calc('zverdict', 'Reading',
+         'IF({zscore}>2.99,"Safe",IF({zscore}>=1.81,"Grey zone","Distress"))',
+         fmt='General', indent=1, italic=True)
+    calc('zdd', 'Z DOUBLE PRIME, services and emerging markets',
+         '6.56*{z1}+3.26*{z2}+6.72*{z3}+1.05*{z4b}+3.25',
+         fmt='0.00', bold=True, indent=0, total=True)
+    calc('zddverdict', 'Reading',
+         'IF({zdd}>2.6,"Safe",IF({zdd}>=1.1,"Grey zone","Distress"))',
+         fmt='General', indent=1, italic=True)
+
+    # ---------------------------------------------------------- Beneish
+    band('BENEISH M-SCORE')
+    note('    Eight ratios that together flag the accounting profile of companies '
+         'that later restated. Above minus 1.78 is a flag, not a verdict.')
+    calc('dsri', 'DSRI  receivable days against last year',
+         f"IF(OR(N({M('rev')})=0,N({M('recv', '{p}')})=0),1,"
+         f"({M('recv')}/{M('rev')})/({M('recv', '{p}')}/{M('rev', '{p}')}))",
+         fmt='0.000', first=1)
+    calc('gmi', 'GMI  gross margin deterioration',
+         f"IF(N({M('gm')})=0,1,{M('gm', '{p}')}/{M('gm')})", fmt='0.000', first=1)
+    calc('aqi', 'AQI  asset quality',
+         f"IF(OR(N({M('ta')})=0,N({M('ta', '{p}')})=0),1,"
+         f"(1-({M('tca')}+{M('ppe')})/{M('ta')})/"
+         f"MAX(0.0001,(1-({M('tca', '{p}')}+{M('ppe', '{p}')})/{M('ta', '{p}')})))",
+         fmt='0.000', first=1)
+    calc('sgi', 'SGI  sales growth',
+         f"IF(N({M('rev', '{p}')})=0,1,{M('rev')}/{M('rev', '{p}')})",
+         fmt='0.000', first=1)
+    calc('depi', 'DEPI  depreciation rate slowdown',
+         f"IF(OR(N({M('ppe')})=0,N({M('ppe', '{p}')})=0),1,"
+         f"((-{M('dep', '{p}')})/((-{M('dep', '{p}')})+{M('ppe', '{p}')}))/"
+         f"MAX(0.0001,((-{M('dep')})/((-{M('dep')})+{M('ppe')}))))",
+         fmt='0.000', first=1)
+    calc('sgai', 'SGAI  overheads against sales  (proxy, see note)',
+         f"IF(OR(N({M('rev')})=0,N({M('opex', '{p}')})=0),1,"
+         f"((-{M('opex')})/{M('rev')})/"
+         f"MAX(0.0001,((-{M('opex', '{p}')})/{M('rev', '{p}')})))",
+         fmt='0.000', first=1, fill=PLUGFILL)
+    calc('lvgi', 'LVGI  leverage against last year',
+         f"IF(OR(N({M('ta')})=0,N({M('ta', '{p}')})=0),1,"
+         f"(({M('tcl')}+{M('ltdebt')})/{M('ta')})/"
+         f"MAX(0.0001,(({M('tcl', '{p}')}+{M('ltdebt', '{p}')})/{M('ta', '{p}')})))",
+         fmt='0.000', first=1)
+    calc('tata', 'TATA  accruals to total assets',
+         f"IF(N({M('ta')})=0,0,({M('pat')}-{M('ocf')})/{M('ta')})",
+         fmt='0.000', first=1)
+    calc('mscore', 'M-SCORE',
+         '-4.84+0.92*{dsri}+0.528*{gmi}+0.404*{aqi}+0.892*{sgi}+0.115*{depi}'
+         '-0.172*{sgai}+4.679*{tata}-0.327*{lvgi}',
+         fmt='0.00', bold=True, indent=0, total=True, first=1)
+    calc('mverdict', 'Reading',
+         'IF({mscore}>-1.78,"Flagged for a closer look","Within the normal range")',
+         fmt='General', indent=1, italic=True, first=1)
+    note('    SGAI normally uses selling, general and administrative cost. The data '
+         'source does not report that line separately for Indian companies, so this '
+         'uses total operating expense. That component is shaded and is the least '
+         'reliable of the eight.')
+
+    # ------------------------------------------------------ trend table
+    row += 1
+    for col in range(2, 7):
+        c = ws.cell(row, col)
+        c.fill = PatternFill('solid', fgColor=NAVY)
+        c.font = Font(bold=True, size=10, color=WHITE)
+    ws.cell(row, 2).value = 'TREND OVER THE PERIOD'
+    first_c, last_c = get_column_letter(3), get_column_letter(2 + n)
+    for j, h in enumerate([f'Mar-{str(years[0])[-2:]}',
+                           f'Mar-{str(years[-1])[-2:]}', 'Change', 'Direction']):
+        c = ws.cell(row, 3 + j, h)
+        c.font = Font(bold=True, size=10, color=WHITE)
+        c.alignment = Alignment(horizontal='right')
+    row += 1
+
+    TREND = [
+        ('Gross margin', 'gm', PCT, 'bps'),
+        ('EBITDA margin', 'ebitdam', PCT, 'bps'),
+        ('EBIT margin', 'ebitm', PCT, 'bps'),
+        ('Net margin', 'npm', PCT, 'bps'),
+        ('Effective tax rate', 'etr', PCT, 'bps'),
+        ('Return on equity', 'r_roe', PCT, 'bps'),
+        ('Return on capital employed', 'r_roce', PCT, 'bps'),
+        ('Return on invested capital', 'r_roic', PCT, 'bps'),
+        ('Current ratio', 'l_cr', MULT, 'turns'),
+        ('Net debt to equity', 'v_nde', MULT, 'turns'),
+        ('Net debt to EBITDA', 'v_nde2', MULT, 'turns'),
+        ('Interest cover on EBIT', 'v_ic1', MULT, 'turns'),
+        ('Debtor days', 'w_dd', DAYSF, 'days'),
+        ('Inventory days', 'w_id', DAYSF, 'days'),
+        ('Creditor days', 'w_cd', DAYSF, 'days'),
+        ('Cash conversion cycle', 'w_ccc', DAYSF, 'days'),
+        ('Cash conversion to EBITDA', 'c_conv', PCT, 'bps'),
+        ('Capex to revenue', 'c_cx', PCT, 'bps'),
+    ]
+    for label, key, fmt, unit in TREND:
+        ws.cell(row, 2, '    ' + label).font = Font(size=10, color=INK)
+        a = f"'Model'!{first_c}{R[key]}"
+        b = f"'Model'!{last_c}{R[key]}"
+        ws.cell(row, 3, f'={a}').number_format = fmt
+        ws.cell(row, 4, f'={b}').number_format = fmt
+        if unit == 'bps':
+            ws.cell(row, 5, f'=IF(OR(NOT(ISNUMBER({a})),NOT(ISNUMBER({b}))),"",'
+                            f'({b}-{a})*10000)').number_format = '+#,##0" bps";-#,##0" bps";"-"'
+        elif unit == 'turns':
+            ws.cell(row, 5, f'=IF(OR(NOT(ISNUMBER({a})),NOT(ISNUMBER({b}))),"",'
+                            f'{b}-{a})').number_format = '+0.00"x";-0.00"x";"-"'
+        else:
+            ws.cell(row, 5, f'=IF(OR(NOT(ISNUMBER({a})),NOT(ISNUMBER({b}))),"",'
+                            f'{b}-{a})').number_format = '+0.0" d";-0.0" d";"-"'
+        ws.cell(row, 6, f'=IF(OR(NOT(ISNUMBER({a})),NOT(ISNUMBER({b}))),"",'
+                        f'IF({b}>{a}*1.02,"Up",IF({b}<{a}*0.98,"Down","Flat")))')
+        for cc in range(3, 7):
+            ws.cell(row, cc).font = Font(italic=True, size=10, color=INK)
+            ws.cell(row, cc).alignment = Alignment(horizontal='right')
+        row += 1
+
+    # --------------------------------------------------------- red flags
+    row += 1
+    for col in range(2, 7):
+        c = ws.cell(row, col)
+        c.fill = PatternFill('solid', fgColor=NAVY)
+        c.font = Font(bold=True, size=10, color=WHITE)
+    ws.cell(row, 2).value = 'FLAGS, TESTED ON THE LATEST YEAR'
+    row += 1
+    ws.cell(row, 2, '    Each rule has a stated threshold. A flag is a question to '
+                    'ask, not a conclusion.').font = Font(size=9, italic=True, color=NOTE)
+    row += 1
+
+    L = lambda key: f"'Model'!{last_c}{R[key]}"            # noqa: E731
+    P = lambda key: f"'Model'!{get_column_letter(1 + n)}{R[key]}"   # noqa: E731
+    F0 = lambda key: f"'Model'!{first_c}{R[key]}"          # noqa: E731
+
+    FLAGS = [
+        ('Receivable days up more than 30 percent over the period',
+         f'IF(AND(ISNUMBER({L("w_dd")}),ISNUMBER({F0("w_dd")}),{F0("w_dd")}>0,'
+         f'{L("w_dd")}>{F0("w_dd")}*1.3),"FLAG  collection is slowing","Clear")'),
+        ('Inventory days up more than 25 percent over the period',
+         f'IF(AND(ISNUMBER({L("w_id")}),ISNUMBER({F0("w_id")}),{F0("w_id")}>0,'
+         f'{L("w_id")}>{F0("w_id")}*1.25),"FLAG  stock is building","Clear")'),
+        ('Capex below depreciation in the latest year',
+         f'IF(AND(ISNUMBER({L("c_cxd")}),{L("c_cxd")}<1),'
+         f'"FLAG  the asset base is not being replaced","Clear")'),
+        ('Cash conversion below 60 percent of EBITDA',
+         f'IF(AND(ISNUMBER({L("c_conv")}),{L("c_conv")}<0.6),'
+         f'"FLAG  profit is not turning into cash","Clear")'),
+        ('Profit after tax above operating cash flow',
+         f'IF({L("pat")}>{L("ocf")},"FLAG  accruals are carrying the result","Clear")'),
+        ('Interest cover below 3 times',
+         f'IF(AND(ISNUMBER({L("v_ic1")}),{L("v_ic1")}<3),'
+         f'"FLAG  the interest burden is heavy","Clear")'),
+        ('Net debt above 3 times EBITDA',
+         f'IF(AND(ISNUMBER({L("v_nde2")}),{L("v_nde2")}>3),'
+         f'"FLAG  leverage is high","Clear")'),
+        ('Current ratio below 1',
+         f'IF(AND(ISNUMBER({L("l_cr")}),{L("l_cr")}<1),'
+         f'"FLAG  current liabilities exceed current assets","Clear")'),
+        ('Effective tax rate outside 15 to 40 percent',
+         f'IF(AND(ISNUMBER({L("etr")}),OR({L("etr")}<0.15,{L("etr")}>0.4)),'
+         f'"FLAG  check exceptional items and tax credits","Clear")'),
+        ('Non-operating income above 25 percent of profit before tax',
+         f'IF(AND(ISNUMBER({L("pbt")}),{L("pbt")}>0,{L("oinc")}>{L("pbt")}*0.25),'
+         f'"FLAG  earnings lean on items outside the business","Clear")'),
+        ('Dividend payout above 100 percent of profit',
+         f'IF(AND(ISNUMBER({L("c_pay")}),{L("c_pay")}>1),'
+         f'"FLAG  distributions exceed earnings","Clear")'),
+        ('Section differences above 10 percent of revenue',
+         f'IF(AND(ISNUMBER({L("x_dpc")}),{L("x_dpc")}>0.1),'
+         f'"FLAG  the source classifies cash flows unusually","Clear")'),
+    ]
+    flag_rows = []
+    for label, formula in FLAGS:
+        ws.cell(row, 2, '    ' + label).font = Font(size=10, color=INK)
+        c = ws.cell(row, 3, '=' + formula)
+        c.font = Font(bold=True, size=10, color=INK)
+        ws.merge_cells(start_row=row, start_column=3, end_row=row, end_column=6)
+        flag_rows.append(row)
+        row += 1
+
+    for r in flag_rows:
+        ws.conditional_formatting.add(
+            f'C{r}:C{r}',
+            CellIsRule(operator='equal', formula=['"Clear"'], font=Font(color=GREEN)))
+        ws.conditional_formatting.add(
+            f'C{r}:C{r}',
+            CellIsRule(operator='notEqual', formula=['"Clear"'],
+                       font=Font(bold=True, color=RED),
+                       fill=PatternFill('solid', bgColor='FDE8E8')))
+
+    ws.column_dimensions['A'].width = 6
+    ws.column_dimensions['B'].width = 56
+    ws.column_dimensions['C'].width = 14
+    for i in range(1, n):
+        ws.column_dimensions[get_column_letter(3 + i)].width = 12
+    ws.freeze_panes = ws.cell(master + 1, 3)
+    return A, row
