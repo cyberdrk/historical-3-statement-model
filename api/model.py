@@ -142,7 +142,7 @@ def workbook_for(ticker):
     path, hit = cached_path(ticker)
     if hit:
         return path
-    from _model import build_workbook      # imported late: needs openpyxl
+    from _model import build_workbook      # deferred: needs openpyxl
     d = fetch(ticker)
     build_workbook(d['meta'], d['income'], d['balance'], d['cashflow'],
                    d['years'], path)

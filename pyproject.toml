@@ -1,4 +1,20 @@
-# Vercel's Python runtime reads the entrypoint from here.
-# Dependencies stay in requirements.txt, which the runtime installs.
+# Vercel's Python runtime reads both the entrypoint and the dependencies here.
+# A bare [tool.vercel] table with no [project] left the runtime with nothing to
+# install, which produced ModuleNotFoundError at request time.
+
+[project]
+name = "historical-3-statement-model"
+version = "1.0.0"
+description = "Builds a formula-linked three-statement Excel model from an NSE ticker"
+requires-python = ">=3.12"
+dependencies = [
+    "yfinance>=1.8.0",
+    "openpyxl>=3.1.5",
+]
+
+[tool.uv]
+# Install the dependencies, do not try to build this repository as a package.
+package = false
+
 [tool.vercel]
 entrypoint = "api.model:handler"
