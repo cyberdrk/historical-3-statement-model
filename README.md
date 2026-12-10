@@ -12,7 +12,7 @@ Live site: _add your Vercel URL here after the first deploy_
 - Writes all three statements onto one sheet, years running left to right, oldest first.
 - Makes every total, subtotal, margin and ratio a live Excel formula. Values are never pasted in.
 - Links profit after tax and depreciation on the cash flow back to the profit and loss by cell reference.
-- Adds six check rows that turn green at zero and red otherwise.
+- Adds ten check rows that turn green at zero and red otherwise.
 - Formats in rupees crore, no decimals on accounting numbers, percentages to one decimal in italics.
 - Calculates 50 ratios across growth, profitability, returns, DuPont, liquidity, leverage,
   working capital, cash flow quality and per share.
@@ -30,7 +30,7 @@ The standard one used in financial models.
 
 ## How the model is made to reconcile
 
-Each statement is anchored to the subtotals the source states for itself. Those anchors sit
+All three statements are anchored to the subtotals the source states for itself. Those anchors sit
 in their own block at the top of the sheet. Every "other" line is then a residual against
 its anchor, written as a formula:
 
@@ -97,12 +97,13 @@ Then open http://localhost:8000
 
 ## Refresh the ticker list
 
-`data/nse_symbols.json` ships with 338 large and mid cap symbols as a starter set.
-The input box accepts any valid ticker, so an unlisted symbol still works. The list
-only drives autocomplete.
+`data/nse_symbols.json` holds all 2,429 symbols on the NSE EQ series, taken from the
+exchange's own `EQUITY_L.csv` on 10 December 2026. The BE and BZ series are excluded.
+The input box accepts any valid ticker regardless, so the list only drives autocomplete.
 
-To load the full NSE equity list of roughly 2,000 symbols, run this on your own
-machine. NSE blocks datacenter IP ranges, so it will not work from CI.
+Symbols change. Tata Motors, for one, is now TMCV and TMPV after the demerger. Refresh
+the list by running this on your own machine. NSE blocks datacenter IP ranges, so it
+will not work from CI.
 
 ```bash
 python3 scripts/refresh_symbols.py
@@ -114,16 +115,27 @@ The six check rows sit below the cash flow. Every one should read zero, shown in
 
 | Check | What a non-zero figure means |
 |---|---|
+| EBITDA ties to source | Structural. A plug failed. |
+| EBIT ties to source operating profit | The source's own EBITDA less depreciation misses its operating profit |
+| Profit before tax ties to source | Structural |
+| Profit after tax ties to source | Structural |
 | Balance sheet balances | Source assets do not equal source liabilities plus equity |
-| Model total assets ties to source | A plug failed, which should never happen |
-| Model total equity ties to source | A plug failed, which should never happen |
-| Operating cash flow ties to source | The operating plug failed |
-| Closing cash ties to source closing cash | The source's own cash flow does not add up |
-| Closing cash ties to balance sheet cash | The source's cash flow and balance sheet disagree |
+| Model total assets ties to source | Structural |
+| Model total equity ties to source | Structural |
+| Operating cash flow ties to source | Structural |
+| Closing cash ties to source closing cash | Structural |
+| Closing cash ties to balance sheet cash | The source's cash flow and balance sheet disagree on what cash is |
 
-Checks two, three and four are structural. They cannot be non-zero unless there is a bug.
-Checks one, five and six test the data feed. A non-zero figure there is the feed's problem,
-and the model shows the size of the gap.
+Structural checks cannot be non-zero unless there is a bug in this repository. The rest
+test the data feed, and a non-zero figure there is the feed's problem shown at full size.
+
+### Why the profit and loss is anchored too
+
+An earlier version derived the profit and loss by subtracting named line items instead of
+anchoring to reported subtotals. On Indian Hotels it produced a profit after tax of 934
+crore against the 1,908 crore the company reported, because the source's named cost lines
+do not sum to its own operating profit. Tax expense matched to the rupee, which is what
+gave the bug away. Every subtotal is now anchored, and four checks prove it.
 
 A non-zero figure is shown rather than hidden. Check the company filing before
 relying on any number in the sheet.

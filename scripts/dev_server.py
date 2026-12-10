@@ -40,10 +40,14 @@ def mock_fetch(ticker):
     shares = [676.6, 676.6, 676.6, 1353.2, 1353.2]
 
     pat, ocf, icf, fin, net = [], [], [], [], []
+    ebitda_l, ebit_l, pbt_l = [], [], []
     for i in range(5):
         ebitda = rev[i] - cogs[i] - opex[i]
         pbt = ebitda - dep[i] + oinc[i] - inte[i]
         tax = round(pbt * 0.26)
+        ebitda_l.append(ebitda)
+        ebit_l.append(ebitda - dep[i])
+        pbt_l.append(pbt)
         pat.append(pbt - tax)
         ocf.append(pat[i] + dep[i] + wc[i] + othop[i])
         icf.append(-capex[i] + othinv[i])
@@ -102,6 +106,8 @@ def mock_fetch(ticker):
             'Other Non Operating Income Expenses': r(oinc),
             'Interest Expense': r(inte), 'Tax Provision': r(tax),
             'Diluted Average Shares': r(shares),
+            'EBITDA': r(ebitda_l), 'Operating Income': r(ebit_l),
+            'Pretax Income': r(pbt_l), 'Net Income': r(pat),
         },
         'balance': {
             'Cash And Cash Equivalents': r(cash1), 'Other Short Term Investments': r(sti),

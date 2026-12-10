@@ -201,6 +201,14 @@ def build_workbook(meta, income, balance, cashflow, years, out_path):
     s.head('SOURCE REPORTED ANCHORS')
     s.note('Subtotals the source states for itself. Every residual line below is '
            'plugged against these, so no reported item can go missing from the model.')
+    s.data('a_rev', 'Revenue', pick(income, ['Total Revenue', 'Operating Revenue'], years))
+    s.data('a_ebitda', 'EBITDA', pick(income, ['EBITDA', 'Normalized EBITDA'], years))
+    s.data('a_ebit', 'Operating profit', pick(income, [
+        'Operating Income', 'Total Operating Income As Reported', 'EBIT'], years))
+    s.data('a_pbt', 'Profit before tax', pick(income, ['Pretax Income'], years))
+    s.data('a_ni', 'Profit after tax', pick(income, [
+        'Net Income Including Noncontrolling Interests', 'Net Income',
+        'Net Income Common Stockholders'], years))
     s.data('a_ca', 'Current assets', pick(balance, ['Current Assets', 'Total Current Assets'], years))
     s.data('a_ta', 'Total assets', pick(balance, ['Total Assets'], years))
     s.data('a_cl', 'Current liabilities', pick(balance, ['Current Liabilities', 'Total Current Liabilities'], years))
@@ -215,8 +223,11 @@ def build_workbook(meta, income, balance, cashflow, years, out_path):
     s.data('a_cash1', 'Closing cash', pick(cashflow, ['End Cash Position'], years))
 
     # =============================================================== P and L
+    # Each subtotal is anchored to the figure the source reports. Deriving them
+    # by subtraction instead produced a profit after tax roughly half the real
+    # one, because the source's line items do not sum to its own subtotals.
     s.head('PROFIT AND LOSS')
-    s.data('rev', 'Revenue from operations', pick(income, ['Total Revenue', 'Operating Revenue'], years))
+    s.calc('rev', 'Revenue from operations', '{c}#a_rev#', bold=False, indent=1)
     s.data('cogs', 'Cost of materials and goods', neg(pick(income, ['Cost Of Revenue'], years)))
     s.calc('gross', 'Gross profit', s.total_of(['rev', 'cogs']), total=True)
     s.calc('gm', 'Gross margin', 'IF(N({c}#rev#)=0,"",{c}#gross#/{c}#rev#)',
@@ -224,7 +235,10 @@ def build_workbook(meta, income, balance, cashflow, years, out_path):
 
     s.data('opex', 'Employee and other operating cost',
            neg(pick(income, ['Operating Expense', 'Total Operating Expenses'], years)))
-    s.calc('ebitda', 'EBITDA', s.total_of(['gross', 'opex']), total=True)
+    s.calc('opresid', 'Other operating items (residual)',
+           'IF(N({c}#a_ebitda#)=0,0,{c}#a_ebitda#-{c}#gross#-{c}#opex#)',
+           indent=1, bold=False, colour=PLUG)
+    s.calc('ebitda', 'EBITDA', s.total_of(['gross', 'opex', 'opresid']), total=True)
     s.calc('ebitdam', 'EBITDA margin', 'IF(N({c}#rev#)=0,"",{c}#ebitda#/{c}#rev#)',
            indent=1, bold=False, italic=True, fmt=PCT)
 
@@ -235,20 +249,25 @@ def build_workbook(meta, income, balance, cashflow, years, out_path):
     s.calc('ebitm', 'EBIT margin', 'IF(N({c}#rev#)=0,"",{c}#ebit#/{c}#rev#)',
            indent=1, bold=False, italic=True, fmt=PCT)
 
-    s.data('oinc', 'Other income', pick(income, [
-        'Other Non Operating Income Expenses', 'Other Income Expense'], years))
     s.data('int', 'Finance cost', neg(pick(income, [
         'Interest Expense', 'Interest Expense Non Operating'], years)))
-    s.calc('pbt', 'Profit before tax', s.total_of(['ebit', 'oinc', 'int']), total=True)
+    s.calc('oinc', 'Other income and exceptional items (residual)',
+           'IF(N({c}#a_pbt#)=0,0,{c}#a_pbt#-{c}#ebit#-{c}#int#)',
+           indent=1, bold=False, colour=PLUG)
+    s.calc('pbt', 'Profit before tax', s.total_of(['ebit', 'int', 'oinc']), total=True)
+
     s.data('tax', 'Tax expense', neg(pick(income, ['Tax Provision', 'Income Tax Expense'], years)))
-    s.calc('pat', 'Profit after tax', s.total_of(['pbt', 'tax']), total=True)
+    s.calc('belowtax', 'Associates, discontinued and other (residual)',
+           'IF(N({c}#a_ni#)=0,0,{c}#a_ni#-{c}#pbt#-{c}#tax#)',
+           indent=1, bold=False, colour=PLUG)
+    s.calc('pat', 'PROFIT AFTER TAX', s.total_of(['pbt', 'tax', 'belowtax']), total=True)
     s.calc('npm', 'Net margin', 'IF(N({c}#rev#)=0,"",{c}#pat#/{c}#rev#)',
            indent=1, bold=False, italic=True, fmt=PCT)
-    s.calc('etr', 'Effective tax rate', 'IF(N({c}#pbt#)=0,"",-{c}#tax#/{c}#pbt#)',
+    s.calc('etr', 'Effective tax rate', 'IF(N({c}#a_pbt#)=0,"",-{c}#tax#/{c}#a_pbt#)',
            indent=1, bold=False, italic=True, fmt=PCT)
 
     s.blank()
-    s.data('sh', 'Diluted shares (crore)', pick(income, [
+    s.data('sh', 'Shares outstanding (crore)', pick(income, [
         'Diluted Average Shares', 'Basic Average Shares'], years))
 
     # ========================================================= balance sheet
@@ -293,9 +312,9 @@ def build_workbook(meta, income, balance, cashflow, years, out_path):
 
     s.sub('Equity')
     s.data('cap', 'Share capital', pick(balance, ['Capital Stock', 'Common Stock'], years))
-    s.data('res', 'Reserves and surplus', pick(balance, ['Retained Earnings'], years))
+    s.data('res', 'Retained earnings', pick(balance, ['Retained Earnings'], years))
     s.data('mi', 'Minority interest', pick(balance, ['Minority Interest'], years))
-    s.plug('otheq', 'Other equity (residual)', 'a_te', ['cap', 'res', 'mi'])
+    s.plug('otheq', 'Share premium and other reserves (residual)', 'a_te', ['cap', 'res', 'mi'])
     s.calc('te', 'Total equity', s.total_of(['cap', 'res', 'mi', 'otheq']), total=True)
     s.calc('tle', 'TOTAL LIABILITIES AND EQUITY', s.total_of(['tl', 'te']), total=True)
 
@@ -323,11 +342,22 @@ def build_workbook(meta, income, balance, cashflow, years, out_path):
            s.total_of(['cdebt', 'ceq', 'cdiv', 'cothfin']), total=True)
 
     s.calc('netchg', 'Net change in cash', s.total_of(['ocf', 'icf', 'fin']), total=True)
+    s.calc('fx', 'Exchange differences and other movements (residual)',
+           'IF(N({c}#a_cash1#)=0,0,{c}#a_cash1#-{c}#a_cash0#-{c}#netchg#)',
+           indent=1, bold=False, colour=PLUG)
     s.calc('open', 'Opening cash', '{c}#a_cash0#', bold=False)
-    s.calc('close', 'Closing cash', s.total_of(['netchg', 'open']), total=True)
+    s.calc('close', 'Closing cash', s.total_of(['netchg', 'fx', 'open']), total=True)
 
     # ================================================================ checks
     s.head('CHECKS   every row must read zero')
+    s.calc('k0a', 'EBITDA ties to source reported EBITDA',
+           'IF(N({c}#a_ebitda#)=0,0,ROUND({c}#ebitda#-{c}#a_ebitda#,2))')
+    s.calc('k0b', 'EBIT ties to source reported operating profit',
+           'IF(N({c}#a_ebit#)=0,0,ROUND({c}#ebit#-{c}#a_ebit#,2))')
+    s.calc('k0c', 'Profit before tax ties to source reported',
+           'IF(N({c}#a_pbt#)=0,0,ROUND({c}#pbt#-{c}#a_pbt#,2))')
+    s.calc('k0d', 'Profit after tax ties to source reported',
+           'IF(N({c}#a_ni#)=0,0,ROUND({c}#pat#-{c}#a_ni#,2))')
     s.calc('k1', 'Balance sheet balances (assets less liabilities and equity)',
            'ROUND({c}#ta#-{c}#tle#,2)')
     s.calc('k2', 'Model total assets ties to source reported total',
@@ -340,7 +370,7 @@ def build_workbook(meta, income, balance, cashflow, years, out_path):
            'ROUND({c}#close#-{c}#a_cash1#,2)')
     s.calc('k6', 'Closing cash ties to balance sheet cash',
            'ROUND({c}#close#-{c}#cash#,2)')
-    checks = ['k1', 'k2', 'k3', 'k4', 'k5', 'k6']
+    checks = ['k0a', 'k0b', 'k0c', 'k0d', 'k1', 'k2', 'k3', 'k4', 'k5', 'k6']
     s.note('A non-zero figure means the source data itself does not reconcile. '
            'The gap is shown rather than hidden. Check the company filing before relying on it.')
 

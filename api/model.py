@@ -87,7 +87,12 @@ def frame_to_rows(df, years):
     return out
 
 
-def fiscal_years(frames):
+def fiscal_years(frames, required):
+    """Years the source actually has a profit and loss for.
+
+    Taking the union across all three statements produced empty columns, because
+    the cash flow sometimes carries a year the income statement does not.
+    """
     seen = set()
     for df in frames:
         if df is None or getattr(df, 'empty', True):
@@ -97,6 +102,19 @@ def fiscal_years(frames):
                 seen.add(col.year)
             except AttributeError:
                 pass
+    have = set()
+    if required is not None and not getattr(required, 'empty', True):
+        for label in ['Total Revenue', 'Operating Revenue']:
+            if label in required.index:
+                for col in required.columns:
+                    v = required.at[label, col]
+                    try:
+                        if v is not None and v == v:
+                            have.add(col.year)
+                    except (TypeError, ValueError):
+                        pass
+    if have:
+        seen &= have
     return sorted(seen)[-MAX_YEARS:]
 
 
@@ -104,7 +122,7 @@ def fetch(ticker):
     import yfinance as yf
     yt = yf.Ticker(ticker + '.NS')
     inc, bal, cfl = yt.income_stmt, yt.balance_sheet, yt.cashflow
-    years = fiscal_years([inc, bal, cfl])
+    years = fiscal_years([inc, bal, cfl], inc)
     if not years:
         raise LookupError('no annual statements returned for this ticker')
     name = ticker
@@ -113,6 +131,24 @@ def fetch(ticker):
         name = info.get('longName') or info.get('shortName') or ticker
     except Exception:
         pass
+    income = frame_to_rows(inc, years)
+    balance = frame_to_rows(bal, years)
+    cash = frame_to_rows(cfl, years)
+
+    # The EBITDA anchor is needed to tie the operating block. Rebuild it from
+    # operating profit plus depreciation where the source omits it.
+    if 'EBITDA' not in income and 'Operating Income' in income:
+        dep = income.get('Reconciled Depreciation') or {}
+        income['EBITDA'] = {y: income['Operating Income'][y] + abs(dep.get(y, 0.0))
+                            for y in income['Operating Income']}
+
+    # Share count sometimes appears only on the balance sheet.
+    if not any(k in income for k in ('Diluted Average Shares', 'Basic Average Shares')):
+        for label in ('Ordinary Shares Number', 'Share Issued', 'Common Stock Equity'):
+            if label in balance:
+                income['Basic Average Shares'] = dict(balance[label])
+                break
+
     return {
         'meta': {
             'ticker': ticker + '.NS',
@@ -121,9 +157,9 @@ def fetch(ticker):
             'source': 'Yahoo Finance via yfinance',
             'pulled': datetime.datetime.utcnow().strftime('%Y-%m-%d %H:%M UTC'),
         },
-        'income': frame_to_rows(inc, years),
-        'balance': frame_to_rows(bal, years),
-        'cashflow': frame_to_rows(cfl, years),
+        'income': income,
+        'balance': balance,
+        'cashflow': cash,
         'years': years,
     }
 
