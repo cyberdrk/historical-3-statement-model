@@ -157,6 +157,101 @@ def price_series(yt, years):
     return daily, monthly, fy
 
 
+SECTOR_PROFILES = {
+    'lender': {
+        'label': 'bank, non-bank lender or insurer',
+        'altman': 'none', 'nd_ebitda': None, 'ic_min': None,
+        'inventory': False, 'ev_ebitda': False, 'capex': False, 'conversion': False,
+        'note': 'A lender funds itself with deposits and borrowings, so debt is raw '
+                'material rather than leverage. Inventory, creditor days, capital '
+                'employed and EV/EBITDA carry no meaning here. Read asset quality, '
+                'net interest margin and capital adequacy from the filing instead.',
+    },
+    'it': {
+        'label': 'IT services or software company',
+        'altman': 'zdd', 'nd_ebitda': 1.5, 'ic_min': 8.0,
+        'inventory': False, 'ev_ebitda': True, 'capex': True, 'conversion': True,
+        'note': 'Asset light, usually net cash, and carrying no inventory. '
+                'Receivable days and cash conversion are the ratios that matter.',
+    },
+    'services': {
+        'label': 'consumer or services business',
+        'altman': 'zdd', 'nd_ebitda': 3.0, 'ic_min': 3.0,
+        'inventory': False, 'ev_ebitda': True, 'capex': True, 'conversion': True,
+        'note': 'Little or no inventory, so stock days are noise. Altman Z double '
+                'prime is the right variant, because the original Z is calibrated '
+                'on listed manufacturers.',
+    },
+    'manufacturing': {
+        'label': 'manufacturer',
+        'altman': 'z', 'nd_ebitda': 3.0, 'ic_min': 3.0,
+        'inventory': True, 'ev_ebitda': True, 'capex': True, 'conversion': True,
+        'note': 'The original Altman Z applies. Inventory days, creditor days and '
+                'the cash conversion cycle are the working capital story.',
+    },
+    'pharma': {
+        'label': 'pharmaceutical or healthcare company',
+        'altman': 'z', 'nd_ebitda': 3.0, 'ic_min': 4.0,
+        'inventory': True, 'ev_ebitda': True, 'capex': True, 'conversion': True,
+        'note': 'Inventory and receivable days run long by nature. Research spend '
+                'sits inside operating cost and is not separated by the source.',
+    },
+    'utility': {
+        'label': 'utility or infrastructure operator',
+        'altman': 'zdd', 'nd_ebitda': 5.0, 'ic_min': 2.0,
+        'inventory': False, 'ev_ebitda': True, 'capex': True, 'conversion': True,
+        'note': 'Long-lived regulated assets funded with debt. Five times EBITDA is '
+                'ordinary here and would be a flag almost anywhere else.',
+    },
+    'realestate': {
+        'label': 'real estate developer',
+        'altman': 'zdd', 'nd_ebitda': 5.0, 'ic_min': 2.0,
+        'inventory': True, 'ev_ebitda': True, 'capex': False, 'conversion': False,
+        'note': 'Inventory is unsold and under-construction property, so stock days '
+                'run into years. Operating cash flow swings with launches and is not '
+                'comparable year to year.',
+    },
+    'general': {
+        'label': 'company',
+        'altman': 'zdd', 'nd_ebitda': 3.0, 'ic_min': 3.0,
+        'inventory': True, 'ev_ebitda': True, 'capex': True, 'conversion': True,
+        'note': 'No sector profile matched, so general thresholds are applied.',
+    },
+}
+
+
+def classify(sector, industry):
+    """Pick the lens to read the ratios through."""
+    sec = (sector or '').lower()
+    ind = (industry or '').lower()
+    if 'financial' in sec or any(k in ind for k in (
+            'bank', 'credit', 'insurance', 'capital market', 'asset management',
+            'mortgage', 'financial')):
+        return 'lender'
+    if 'real estate' in sec or 'real estate' in ind:
+        return 'realestate'
+    if 'utilities' in sec or any(k in ind for k in ('utilit', 'power produc')):
+        return 'utility'
+    if 'technology' in sec or any(k in ind for k in (
+            'software', 'information technology', 'consulting services',
+            'semiconductor')):
+        return 'it'
+    if any(k in ind for k in ('drug manufactur', 'pharmac', 'biotech',
+                              'medical', 'healthcare plan', 'diagnostic')):
+        return 'pharma'
+    if any(k in sec for k in ('industrial', 'basic materials', 'energy')) or any(
+            k in ind for k in ('steel', 'cement', 'chemical', 'auto', 'machinery',
+                               'aerospace', 'packaging', 'paper', 'textile',
+                               'building material', 'metal', 'mining', 'refin')):
+        return 'manufacturing'
+    if any(k in sec for k in ('consumer', 'communication', 'healthcare')) or any(
+            k in ind for k in ('lodging', 'restaurant', 'retail', 'travel',
+                               'leisure', 'entertainment', 'airline', 'telecom',
+                               'advertis', 'education')):
+        return 'services'
+    return 'general'
+
+
 def fetch(ticker):
     import yfinance as yf
     yt = yf.Ticker(ticker + '.NS')
@@ -164,12 +259,17 @@ def fetch(ticker):
     years = fiscal_years([inc, bal, cfl], inc)
     if not years:
         raise LookupError('no annual statements returned for this ticker')
-    name = ticker
+    name, sector, industry, summary, staff = ticker, '', '', '', None
     try:
         info = yt.get_info() or {}
         name = info.get('longName') or info.get('shortName') or ticker
+        sector = info.get('sector') or ''
+        industry = info.get('industry') or ''
+        summary = (info.get('longBusinessSummary') or '')[:1400]
+        staff = info.get('fullTimeEmployees')
     except Exception:
         pass
+    profile_key = classify(sector, industry)
     income = frame_to_rows(inc, years)
     balance = frame_to_rows(bal, years)
     cash = frame_to_rows(cfl, years)
@@ -202,6 +302,12 @@ def fetch(ticker):
             'ticker': ticker + '.NS',
             'name': name,
             'basis': BASIS_NOTE,
+            'sector': sector,
+            'industry': industry,
+            'summary': summary,
+            'employees': staff,
+            'profile_key': profile_key,
+            'profile': SECTOR_PROFILES[profile_key],
             'source': 'Yahoo Finance via yfinance',
             'pulled': datetime.datetime.utcnow().strftime('%Y-%m-%d %H:%M UTC'),
         },

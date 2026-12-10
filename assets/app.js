@@ -1,4 +1,39 @@
 (function () {
+  'use strict';
+
+  // ------------------------------------------------------------- theming
+  var root = document.documentElement;
+  var seaBtn = document.getElementById('sea');
+  var darkBtn = document.getElementById('dark');
+
+  function readStored() {
+    try { return localStorage.getItem('theme'); } catch (e) { return null; }
+  }
+  function store(v) {
+    try { localStorage.setItem('theme', v); } catch (e) { /* private mode */ }
+  }
+  function apply(theme) {
+    root.setAttribute('data-theme', theme);
+    seaBtn.setAttribute('aria-pressed', theme === 'sea');
+    darkBtn.setAttribute('aria-pressed', theme === 'dark');
+    seaBtn.textContent = 'Sea mode ' + (theme === 'sea' ? 'on' : 'off');
+    darkBtn.textContent = 'Dark mode ' + (theme === 'dark' ? 'on' : 'off');
+    store(theme);
+  }
+  var startTheme = readStored();
+  if (!startTheme) {
+    startTheme = window.matchMedia &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }
+  apply(startTheme);
+  seaBtn.addEventListener('click', function () {
+    apply(root.getAttribute('data-theme') === 'sea' ? 'light' : 'sea');
+  });
+  darkBtn.addEventListener('click', function () {
+    apply(root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
+  });
+
+  // ------------------------------------------------------------ the tool
   var input = document.getElementById('t');
   var list = document.getElementById('s');
   var btn = document.getElementById('go');
@@ -12,6 +47,17 @@
     .then(function (d) { SYMBOLS = d; })
     .catch(function () { SYMBOLS = []; });
 
+  Array.prototype.forEach.call(document.querySelectorAll('#quick .chip'), function (b) {
+    b.addEventListener('click', function () {
+      Array.prototype.forEach.call(document.querySelectorAll('#quick .chip'), function (o) {
+        o.setAttribute('aria-pressed', o === b ? 'true' : 'false');
+      });
+      input.value = b.dataset.t;
+      say('');
+      close();
+    });
+  });
+
   function say(text, kind) {
     msg.textContent = text;
     msg.className = 'msg ' + (kind || '');
@@ -23,8 +69,7 @@
     if (!q) return [];
     var starts = [], has = [];
     for (var i = 0; i < SYMBOLS.length; i++) {
-      var sym = SYMBOLS[i][0], nm = SYMBOLS[i][1] || '';
-      var up = nm.toUpperCase();
+      var sym = SYMBOLS[i][0], up = (SYMBOLS[i][1] || '').toUpperCase();
       if (sym.indexOf(q) === 0 || up.indexOf(q) === 0) starts.push(SYMBOLS[i]);
       else if (sym.indexOf(q) > 0 || up.indexOf(' ' + q) > 0) has.push(SYMBOLS[i]);
       if (starts.length >= 8) break;
@@ -37,12 +82,11 @@
     list.innerHTML = '';
     active = -1;
     if (!rows.length) { close(); return; }
-    rows.forEach(function (r, i) {
+    rows.forEach(function (r) {
       var li = document.createElement('li');
       li.setAttribute('role', 'option');
       li.setAttribute('aria-selected', 'false');
       li.dataset.sym = r[0];
-      li.dataset.i = i;
       var a = document.createElement('span'); a.className = 'sy'; a.textContent = r[0];
       var b = document.createElement('span'); b.className = 'nm'; b.textContent = r[1] || '';
       li.appendChild(a); li.appendChild(b);
@@ -81,12 +125,11 @@
     else if (e.key === 'ArrowUp') { if (open) { e.preventDefault(); move(-1); } }
     else if (e.key === 'Escape') { close(); }
     else if (e.key === 'Enter') {
+      e.preventDefault();
       if (open && active >= 0) {
-        e.preventDefault();
         input.value = list.querySelectorAll('li')[active].dataset.sym;
         close();
       } else {
-        e.preventDefault();
         build();
       }
     }
@@ -99,7 +142,7 @@
   function build() {
     if (busy) return;
     var ticker = input.value.trim().toUpperCase().replace(/\.NS$/, '');
-    if (!ticker) { say('Enter an NSE ticker first.', 'err'); input.focus(); return; }
+    if (!ticker) { say('Pick a ticker first.', 'err'); input.focus(); return; }
     if (!/^[A-Z0-9&-]{1,20}$/.test(ticker)) {
       say('That is not a valid NSE ticker. Letters, digits, & and - only.', 'err');
       return;
@@ -108,7 +151,8 @@
     busy = true;
     btn.disabled = true;
     btn.innerHTML = '<span class="spin"></span>Building ' + ticker;
-    say('Pulling five years of statements and writing the formulas.', 'ok');
+    say('Pulling five years of statements and prices, then writing the formulas. '
+      + 'A first pull takes up to half a minute.');
 
     // A unique parameter per request. Without it the CDN replays a workbook
     // cached under the same key, which served a stale build for hours.
@@ -129,7 +173,7 @@
         a.click();
         a.remove();
         setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
-        say('Downloaded ' + ticker + '. Open the checks block first.', 'ok');
+        say('Downloaded ' + ticker + '. Open the Summary sheet, then the checks on Model.');
       })
       .catch(function (err) { say(err.message, 'err'); })
       .finally(function () {

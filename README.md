@@ -190,6 +190,24 @@ capex. A large gap is a signal that the section totals are not comparable with a
 **What would make it filing-grade.** Reading the company's own filings rather than a
 normalised feed. That needs a licensed data source.
 
+## The sector lens
+
+The analysis reads the company's sector and industry from the data source and picks
+a profile. The profile sets three things.
+
+- **Which Altman variant to read.** The original Z is calibrated on listed
+  manufacturers. Z double prime drops the sales term and suits services, hotels,
+  utilities and emerging markets. For a lender neither applies and the sheet says so.
+- **The flag thresholds.** Five times EBITDA is ordinary leverage for a utility and
+  alarming for an IT services company. Thresholds sit in the sheet as blue input
+  cells, so any of them can be overridden and every flag recalculates.
+- **Which ratios carry meaning.** Inventory days are suppressed for a hotel group and
+  for a bank. Capital employed, EV/EBITDA, inventory, creditor days and the current
+  ratio are all marked not meaningful for a lender rather than printed as a number.
+
+Profiles: lender, IT services, consumer and services, manufacturer, pharmaceutical,
+utility and infrastructure, real estate developer, and a general fallback.
+
 ## Roadmap
 
 1. Standalone against consolidated, with a fallback to whichever the source has. Needs a

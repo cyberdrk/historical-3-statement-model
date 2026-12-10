@@ -956,7 +956,73 @@ def add_analysis_sheet(wb, years, R, V, meta):
     ws.cell(4, 2, 'Tests that compare one year with the year before are blank in '
                   'the first year.').font = Font(size=9, color=NOTE)
 
+    prof = meta.get('profile') or {}
+    plabel = prof.get('label', 'company')
+    last_c0 = get_column_letter(2 + n)
+
+    # ------------------------------------------------------------ business
     row = 6
+    for col in range(2, 3 + n):
+        c = ws.cell(row, col)
+        c.fill = PatternFill('solid', fgColor=NAVY)
+        c.font = Font(bold=True, size=10, color=WHITE)
+    ws.cell(row, 2).value = 'THE BUSINESS'
+    row += 1
+    for label, val in [('Sector', meta.get('sector') or 'Not reported'),
+                       ('Industry', meta.get('industry') or 'Not reported'),
+                       ('Employees', meta.get('employees') or 'Not reported'),
+                       ('Read as a', plabel)]:
+        ws.cell(row, 2, '    ' + label).font = Font(size=10, color=INK)
+        c = ws.cell(row, 3, val)
+        c.font = Font(bold=True, size=10, color=INPUT if label != 'Read as a' else INK)
+        ws.merge_cells(start_row=row, start_column=3, end_row=row, end_column=2 + max(n, 3))
+        row += 1
+    for text in [prof.get('note', ''), (meta.get('summary') or '')]:
+        if not text:
+            continue
+        c = ws.cell(row, 2, text)
+        c.font = Font(size=9, italic=True, color=NOTE)
+        c.alignment = Alignment(wrap_text=True, vertical='top')
+        ws.merge_cells(start_row=row, start_column=2, end_row=row, end_column=2 + max(n, 3))
+        ws.row_dimensions[row].height = 14 * max(2, min(8, len(text) // 95 + 1))
+        row += 1
+
+    # ---------------------------------------------------------- thresholds
+    row += 1
+    for col in range(2, 3 + n):
+        c = ws.cell(row, col)
+        c.fill = PatternFill('solid', fgColor=NAVY)
+        c.font = Font(bold=True, size=10, color=WHITE)
+    ws.cell(row, 2).value = 'THRESHOLDS   set from the sector, edit them'
+    row += 1
+    ws.cell(row, 2, '    Blue cells are inputs. Change one and every flag below '
+                    'recalculates.').font = Font(size=9, italic=True, color=NOTE)
+    row += 1
+    T = {}
+    THRESH = [
+        ('nd_ebitda', 'Net debt to EBITDA, flag above',
+         prof.get('nd_ebitda') if prof.get('nd_ebitda') is not None else 3.0, MULT),
+        ('ic_min', 'Interest cover on EBIT, flag below',
+         prof.get('ic_min') if prof.get('ic_min') is not None else 3.0, MULT),
+        ('conv_min', 'Cash conversion to EBITDA, flag below', 0.6, PCT),
+        ('dd_up', 'Receivable days increase over the period, flag above', 0.30, PCT),
+        ('id_up', 'Inventory days increase over the period, flag above', 0.25, PCT),
+        ('payout_max', 'Dividend payout, flag above', 1.0, PCT),
+        ('tax_lo', 'Effective tax rate, flag below', 0.15, PCT),
+        ('tax_hi', 'Effective tax rate, flag above', 0.40, PCT),
+        ('oinc_max', 'Non-operating income as a share of PBT, flag above', 0.25, PCT),
+        ('sect_max', 'Cash flow section difference to revenue, flag above', 0.10, PCT),
+        ('cr_min', 'Current ratio, flag below', 1.0, MULT),
+    ]
+    for key, label, val, fmt in THRESH:
+        ws.cell(row, 2, '    ' + label).font = Font(size=10, color=INK)
+        c = ws.cell(row, 3, val)
+        c.number_format = fmt
+        c.font = Font(bold=True, size=10, color=INPUT)
+        T[key] = f'$C${row}'
+        row += 1
+
+    row += 1
     master = _periods(ws, years, row, 'PIOTROSKI F-SCORE')
     row += 1
 
@@ -1033,9 +1099,19 @@ def add_analysis_sheet(wb, years, R, V, meta):
 
     # ----------------------------------------------------------- Altman
     band('ALTMAN Z-SCORE')
-    note('    Z is built for listed manufacturers. Z double prime drops the sales '
-         'term and suits services, hotels and emerging markets. Read the one that '
-         'fits the company.')
+    _amode = prof.get('altman', 'zdd')
+    if _amode == 'none':
+        note('    Altman is calibrated on non-financial companies. For a '
+             + plabel + ' neither variant means anything. Both are shown so the '
+             'arithmetic is visible, and neither should be quoted.')
+    elif _amode == 'z':
+        note('    Read the original Z for this company. It is calibrated on listed '
+             'manufacturers, which is what this is. Z double prime is shown below '
+             'for reference.')
+    else:
+        note('    Read Z double prime for this company. The original Z is calibrated '
+             'on listed manufacturers and its sales term misreads a ' + plabel + '. '
+             'Both are shown.')
     calc('z1', 'Working capital / total assets',
          f"IF(N({M('ta')})=0,0,({M('tca')}-{M('tcl')})/{M('ta')})", fmt='0.000')
     calc('z2', 'Retained earnings / total assets',
@@ -1144,8 +1220,12 @@ def add_analysis_sheet(wb, years, R, V, meta):
         ('Cash conversion to EBITDA', 'c_conv', PCT, 'bps'),
         ('Capex to revenue', 'c_cx', PCT, 'bps'),
     ]
+    skip_wc = not prof.get('inventory', True)
     for label, key, fmt, unit in TREND:
-        ws.cell(row, 2, '    ' + label).font = Font(size=10, color=INK)
+        muted = skip_wc and key in ('w_id', 'w_cd', 'w_ccc')
+        ws.cell(row, 2, '    ' + label + (
+            '   (little inventory in this sector)' if muted else '')
+        ).font = Font(size=10, color=NOTE if muted else INK)
         a = f"'Model'!{first_c}{R[key]}"
         b = f"'Model'!{last_c}{R[key]}"
         ws.cell(row, 3, f'={a}').number_format = fmt
@@ -1174,58 +1254,74 @@ def add_analysis_sheet(wb, years, R, V, meta):
         c.font = Font(bold=True, size=10, color=WHITE)
     ws.cell(row, 2).value = 'FLAGS, TESTED ON THE LATEST YEAR'
     row += 1
-    ws.cell(row, 2, '    Each rule has a stated threshold. A flag is a question to '
-                    'ask, not a conclusion.').font = Font(size=9, italic=True, color=NOTE)
+    ws.cell(row, 2, '    Each rule reads the threshold block above. A flag is a '
+                    'question to ask, never a conclusion. Rules that carry no '
+                    'meaning for a ' + plabel + ' are marked rather than scored.'
+            ).font = Font(size=9, italic=True, color=NOTE)
     row += 1
 
     L = lambda key: f"'Model'!{last_c}{R[key]}"            # noqa: E731
     P = lambda key: f"'Model'!{get_column_letter(1 + n)}{R[key]}"   # noqa: E731
     F0 = lambda key: f"'Model'!{first_c}{R[key]}"          # noqa: E731
 
+    inv_ok = prof.get('inventory', True)
+    capex_ok = prof.get('capex', True)
+    conv_ok = prof.get('conversion', True)
+    lev_ok = prof.get('nd_ebitda') is not None
+    lender = prof.get('altman') == 'none'
+
     FLAGS = [
-        ('Receivable days up more than 30 percent over the period',
+        ('Receivable days up beyond the threshold over the period', not lender,
          f'IF(AND(ISNUMBER({L("w_dd")}),ISNUMBER({F0("w_dd")}),{F0("w_dd")}>0,'
-         f'{L("w_dd")}>{F0("w_dd")}*1.3),"FLAG  collection is slowing","Clear")'),
-        ('Inventory days up more than 25 percent over the period',
+         f'{L("w_dd")}>{F0("w_dd")}*(1+{T["dd_up"]})),'
+         f'"FLAG  collection is slowing","Clear")'),
+        ('Inventory days up beyond the threshold over the period', inv_ok,
          f'IF(AND(ISNUMBER({L("w_id")}),ISNUMBER({F0("w_id")}),{F0("w_id")}>0,'
-         f'{L("w_id")}>{F0("w_id")}*1.25),"FLAG  stock is building","Clear")'),
-        ('Capex below depreciation in the latest year',
+         f'{L("w_id")}>{F0("w_id")}*(1+{T["id_up"]})),'
+         f'"FLAG  stock is building","Clear")'),
+        ('Capex below depreciation in the latest year', capex_ok,
          f'IF(AND(ISNUMBER({L("c_cxd")}),{L("c_cxd")}<1),'
          f'"FLAG  the asset base is not being replaced","Clear")'),
-        ('Cash conversion below 60 percent of EBITDA',
-         f'IF(AND(ISNUMBER({L("c_conv")}),{L("c_conv")}<0.6),'
+        ('Cash conversion below the threshold', conv_ok,
+         f'IF(AND(ISNUMBER({L("c_conv")}),{L("c_conv")}<{T["conv_min"]}),'
          f'"FLAG  profit is not turning into cash","Clear")'),
-        ('Profit after tax above operating cash flow',
+        ('Profit after tax above operating cash flow', True,
          f'IF({L("pat")}>{L("ocf")},"FLAG  accruals are carrying the result","Clear")'),
-        ('Interest cover below 3 times',
-         f'IF(AND(ISNUMBER({L("v_ic1")}),{L("v_ic1")}<3),'
+        ('Interest cover below the threshold', lev_ok,
+         f'IF(AND(ISNUMBER({L("v_ic1")}),{L("v_ic1")}<{T["ic_min"]}),'
          f'"FLAG  the interest burden is heavy","Clear")'),
-        ('Net debt above 3 times EBITDA',
-         f'IF(AND(ISNUMBER({L("v_nde2")}),{L("v_nde2")}>3),'
-         f'"FLAG  leverage is high","Clear")'),
-        ('Current ratio below 1',
-         f'IF(AND(ISNUMBER({L("l_cr")}),{L("l_cr")}<1),'
+        ('Net debt above the threshold times EBITDA', lev_ok,
+         f'IF(AND(ISNUMBER({L("v_nde2")}),{L("v_nde2")}>{T["nd_ebitda"]}),'
+         f'"FLAG  leverage is high for this sector","Clear")'),
+        ('Current ratio below the threshold', not lender,
+         f'IF(AND(ISNUMBER({L("l_cr")}),{L("l_cr")}<{T["cr_min"]}),'
          f'"FLAG  current liabilities exceed current assets","Clear")'),
-        ('Effective tax rate outside 15 to 40 percent',
-         f'IF(AND(ISNUMBER({L("etr")}),OR({L("etr")}<0.15,{L("etr")}>0.4)),'
+        ('Effective tax rate outside the threshold band', True,
+         f'IF(AND(ISNUMBER({L("etr")}),OR({L("etr")}<{T["tax_lo"]},'
+         f'{L("etr")}>{T["tax_hi"]})),'
          f'"FLAG  check exceptional items and tax credits","Clear")'),
-        ('Non-operating income above 25 percent of profit before tax',
-         f'IF(AND(ISNUMBER({L("pbt")}),{L("pbt")}>0,{L("oinc")}>{L("pbt")}*0.25),'
+        ('Non-operating income above the threshold share of PBT', not lender,
+         f'IF(AND(ISNUMBER({L("pbt")}),{L("pbt")}>0,'
+         f'{L("oinc")}>{L("pbt")}*{T["oinc_max"]}),'
          f'"FLAG  earnings lean on items outside the business","Clear")'),
-        ('Dividend payout above 100 percent of profit',
-         f'IF(AND(ISNUMBER({L("c_pay")}),{L("c_pay")}>1),'
+        ('Dividend payout above the threshold', True,
+         f'IF(AND(ISNUMBER({L("c_pay")}),{L("c_pay")}>{T["payout_max"]}),'
          f'"FLAG  distributions exceed earnings","Clear")'),
-        ('Section differences above 10 percent of revenue',
-         f'IF(AND(ISNUMBER({L("x_dpc")}),{L("x_dpc")}>0.1),'
+        ('Cash flow section differences above the threshold', True,
+         f'IF(AND(ISNUMBER({L("x_dpc")}),{L("x_dpc")}>{T["sect_max"]}),'
          f'"FLAG  the source classifies cash flows unusually","Clear")'),
     ]
     flag_rows = []
-    for label, formula in FLAGS:
+    for label, relevant, formula in FLAGS:
         ws.cell(row, 2, '    ' + label).font = Font(size=10, color=INK)
-        c = ws.cell(row, 3, '=' + formula)
-        c.font = Font(bold=True, size=10, color=INK)
+        if relevant:
+            c = ws.cell(row, 3, '=' + formula)
+            c.font = Font(bold=True, size=10, color=INK)
+            flag_rows.append(row)
+        else:
+            c = ws.cell(row, 3, 'Not meaningful for a ' + plabel)
+            c.font = Font(italic=True, size=10, color=NOTE)
         ws.merge_cells(start_row=row, start_column=3, end_row=row, end_column=6)
-        flag_rows.append(row)
         row += 1
 
     for r in flag_rows:

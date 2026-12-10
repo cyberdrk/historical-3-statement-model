@@ -1,63 +1,119 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>NSE 3-Statement Model Builder</title>
-<meta name="description" content="Type an NSE ticker. Download a linked three-statement Excel model covering the last five years.">
+<title>NSE Three-Statement Model Builder · Dipti R. Kulkarni</title>
+<meta name="description" content="Type an NSE ticker. Download a formula-linked three-statement Excel model of the last five years, with valuation, candles and a ratio analysis.">
 <meta name="referrer" content="no-referrer">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700&display=swap">
 <link rel="stylesheet" href="assets/app.css">
+<script src="assets/app.js" defer></script>
 </head>
 <body>
-<div class="wrap">
-  <h1>NSE three-statement model builder</h1>
-  <p class="lede">Type an NSE ticker. Get a single-sheet Excel model of the last five years, with the profit and loss, balance sheet and cash flow linked by live formulas.</p>
 
-  <div class="card">
-    <label for="t">NSE ticker</label>
+<header class="site">
+  <div class="inner">
+    <a class="brand" href="https://cyberdrk.github.io/">Dipti R. Kulkarni</a>
+    <nav aria-label="Site">
+      <a href="https://cyberdrk.github.io/#projects">All projects</a>
+      <button class="toggle" id="sea" type="button" aria-pressed="false">Sea mode off</button>
+      <button class="toggle" id="dark" type="button" aria-pressed="false">Dark mode off</button>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <h1>NSE Three-Statement Model Builder</h1>
+  <p class="lede">Type an NSE ticker and download a formula-linked three-statement model of the last five years, with valuation, candles and a ratio analysis.</p>
+
+  <p>Rebuilding the same historical model for every new name is the slowest part of a first pass. This takes a ticker and returns a workbook where every subtotal is a live formula, the cash flow is derived from balance sheet movements, and eleven checks prove the thing reconciles.</p>
+
+  <ul>
+    <li><strong>Built:</strong> as an open tool in 2026.</li>
+    <li><strong>What it replaces:</strong> typing five years of statements into a blank sheet before any analysis starts.</li>
+    <li><strong>Built with:</strong> Python, yfinance and openpyxl on a serverless function.</li>
+    <li><strong>Output:</strong> one Excel file with five sheets.</li>
+    <li><strong>Code:</strong> <a href="https://github.com/cyberdrk/historical-3-statement-model">historical-3-statement-model on GitHub</a></li>
+  </ul>
+
+  <h2>Try It</h2>
+
+  <div class="step">
+    <h3>1. Pick a ticker</h3>
+    <div class="chips" id="quick">
+      <button class="chip" type="button" data-t="RELIANCE">Reliance</button>
+      <button class="chip" type="button" data-t="TCS">TCS</button>
+      <button class="chip" type="button" data-t="INDHOTEL">Indian Hotels</button>
+      <button class="chip" type="button" data-t="HINDUNILVR">HUL</button>
+      <button class="chip" type="button" data-t="MARUTI">Maruti</button>
+      <button class="chip" type="button" data-t="SUNPHARMA">Sun Pharma</button>
+      <button class="chip" type="button" data-t="LT">L&amp;T</button>
+      <button class="chip" type="button" data-t="DMART">DMart</button>
+    </div>
+    <div class="field-label" id="tl">Or type any NSE symbol</div>
     <div class="combo">
       <input id="t" type="text" autocomplete="off" autocapitalize="characters"
-             spellcheck="false" placeholder="RELIANCE" aria-autocomplete="list"
-             aria-controls="s" role="combobox" aria-expanded="false">
+             spellcheck="false" placeholder="For example KPITTECH or M&amp;M"
+             aria-labelledby="tl" aria-autocomplete="list" aria-controls="s"
+             role="combobox" aria-expanded="false">
       <ul class="sugg" id="s" role="listbox"></ul>
     </div>
-    <button id="go">Build model</button>
+  </div>
+
+  <div class="step">
+    <h3>2. What you get</h3>
+    <table class="sheets">
+      <tr><th>Summary</th><td>Price, market cap, enterprise value, 52-week range, the multiples, returns, margins, leverage and five-year growth.</td></tr>
+      <tr><th>Model</th><td>Profit and loss, balance sheet and cash flow on one sheet, plus a cash flow rebuilt from balance sheet movements, and eleven checks.</td></tr>
+      <tr><th>Prices</th><td>Monthly candles with volume over five years, and the full daily series.</td></tr>
+      <tr><th>Valuation</th><td>EV/EBITDA, market cap to sales, P/E and price to book, each shown as a build-up and on both the year-end and average price.</td></tr>
+      <tr><th>Analysis</th><td>Piotroski, Altman, Beneish, a trend table and threshold flags read against the company's own sector.</td></tr>
+    </table>
+  </div>
+
+  <div class="step">
+    <h3>3. Download</h3>
+    <div class="actions">
+      <button class="btn" id="go" type="button">Build model</button>
+    </div>
     <div class="msg" id="m" role="status" aria-live="polite"></div>
   </div>
 
   <div class="note">
-    Figures come from a third-party data feed. They have not been read off the company filing. The sheet carries
-    six check rows that show any failure to reconcile. Verify against the filing before you
-    rely on it. This is not investment advice.
+    Figures come from a third-party data feed. They have not been read off the
+    company filing, and revenue can sit several percent below the figure in the
+    company's own release. The sheet carries eleven check rows that show any
+    failure to reconcile. Verify against the filing before you rely on it. This
+    is not investment advice.
   </div>
 
-  <details>
-    <summary>What the sheet contains</summary>
-    <ul>
-      <li>All three statements stacked on one sheet, years running left to right, oldest first.</li>
-      <li>Every total, subtotal, margin and ratio is a live Excel formula.</li>
-      <li>Profit after tax and depreciation on the cash flow are cell links back to the profit and loss.</li>
-      <li>Six check rows: the balance sheet balancing, cash flow tying to the balance sheet, and every model total tying to the total the source reports. Zero shows green, anything else red.</li>
-      <li>Return on equity, return on capital employed, net debt to equity, interest cover, cash conversion and revenue growth.</li>
-      <li>Figures in rupees crore, no decimals. Percentages to one decimal in italics.</li>
-    </ul>
-  </details>
+  <h2>How It Works</h2>
+  <ol>
+    <li><strong>Pick the ticker.</strong> Any NSE symbol on the EQ series. Leave off the <code>.NS</code>, the tool adds it. Autocomplete covers all 2,429 symbols from the exchange's own list.</li>
+    <li><strong>The statements are anchored.</strong> Revenue, EBITDA, profit before tax, profit after tax and every balance sheet subtotal are taken from the figures the source reports for itself. Named lines sit above them and a residual closes each gap, so no reported item can quietly vanish.</li>
+    <li><strong>The cash flow is derived.</strong> A second cash flow is built only from the movement in each balance sheet account. Because the balance sheet balances, it must equal the movement in cash. That identity is the articulation check.</li>
+    <li><strong>The analysis reads the sector.</strong> Inventory days mean nothing for a bank and leverage of three times EBITDA is normal for a utility. Thresholds are set from the company's own sector and sit in the sheet as editable cells.</li>
+    <li><strong>Everything is a formula.</strong> No value is pasted in. Every number traces back to a cell you can click.</li>
+  </ol>
 
-  <details>
-    <summary>Limits worth knowing</summary>
-    <ul>
-      <li>Five annual years, which is what the feed returns. No quarterly data yet.</li>
-      <li>The feed does not label standalone against consolidated. Picking between them needs a different data source and is planned next.</li>
-      <li>Banks, insurers and non-bank lenders report on a different format. The model maps them poorly. Treat those outputs with suspicion.</li>
-      <li>Ten models per hour per visitor. Each ticker is cached for 24 hours.</li>
-    </ul>
-  </details>
+  <p>Ten models an hour per visitor. Each ticker is cached for 24 hours. Yahoo Finance data through yfinance is unofficial and meant for personal research. Banks, insurers and non-bank lenders report on a different format, and the sheet says so rather than printing a meaningless ratio.</p>
+</main>
 
-  <footer>
-    Built as an open project. <a id="repo" href="#">Source on GitHub</a>.
-  </footer>
-</div>
+<footer class="site">
+  <div class="wrap">
+    <strong>Contact</strong>
+    <p>LinkedIn is the best way to reach me :)</p>
+    <div class="links">
+      <a href="https://www.linkedin.com/in/dipti-kulkarni-34a731144/">LinkedIn</a>
+      <a href="https://github.com/cyberdrk">GitHub</a>
+      <a href="https://cyberdrk.github.io/">Website</a>
+    </div>
+    <p class="copy">© Copyright 2026 Dipti R. Kulkarni.</p>
+  </div>
+</footer>
 
-<script src="assets/app.js" defer></script>
 </body>
 </html>

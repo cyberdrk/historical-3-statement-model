@@ -99,6 +99,11 @@ def mock_fetch(ticker):
         'meta': {'ticker': ticker + '.NS', 'name': f'{ticker} (mock data)',
                  'basis': 'Mock data. Every figure here is invented.',
                  'source': 'Local mock',
+                 'sector': 'Consumer Cyclical', 'industry': 'Lodging',
+                 'employees': 32000, 'profile_key': 'services',
+                 'profile': api.SECTOR_PROFILES['services'],
+                 'summary': 'Mock hospitality group used to exercise the builder '
+                            'offline. Operates hotels and restaurants across India.',
                  'pulled': datetime.datetime.utcnow().strftime('%Y-%m-%d %H:%M UTC')},
         'income': {
             'Total Revenue': r(rev), 'Cost Of Revenue': r(cogs),
