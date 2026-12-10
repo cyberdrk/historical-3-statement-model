@@ -21,12 +21,21 @@ Live site: _add your Vercel URL here after the first deploy_
 
 The standard one used in financial models.
 
-| Colour | Meaning |
+Taken from the reference model pack.
+
+| Element | Style |
 |---|---|
-| Blue | A figure taken straight from the data source. An input. |
-| Black | Calculated inside this sheet by formula. |
-| Blue-grey | A residual plug, derived from a source-reported subtotal. |
-| Navy band | Statement heading. Light blue band is a subsection. |
+| Section band | Fill `002060`, white bold text, carrying the period headers |
+| Source input | Font `0000FF` |
+| Calculated here | Font `000000` |
+| Derived by difference | Fill `FCE4D6` |
+| Commentary | Font `595959` |
+| Accounting figures | `#,##0;(#,##0);-` so zero prints as a dash |
+| Percentages | `0.0%`, italic |
+| Multiples | `0.00"x"` |
+| Periods | Real dates, 31 March, chained with `EOMONTH(prev,12)`, shown as `mmm-yy"A"` |
+
+Column A is 6 wide, column B is 56, period columns are 10.63.
 
 ## How the model is made to reconcile
 

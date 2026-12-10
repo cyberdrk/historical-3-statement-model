@@ -218,7 +218,7 @@ class handler(BaseHTTPRequestHandler):
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(blob)))
         self.send_header('X-Content-Type-Options', 'nosniff')
-        self.send_header('Cache-Control', 'public, max-age=600')
+        self.send_header('Cache-Control', 'public, max-age=60')
         self.end_headers()
         self.wfile.write(blob)
 
@@ -263,7 +263,7 @@ class handler(BaseHTTPRequestHandler):
                          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
         self.send_header('Content-Disposition', f'attachment; filename="{fname}"')
         self.send_header('Content-Length', str(len(blob)))
-        self.send_header('Cache-Control', 'public, max-age=86400')
+        self.send_header('Cache-Control', 'private, no-store, max-age=0')
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.end_headers()
         self.wfile.write(blob)

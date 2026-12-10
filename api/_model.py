@@ -18,6 +18,8 @@ Reconciliation:
   source's own internal consistency, and read zero whenever the source is coherent.
 """
 
+import datetime
+
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
@@ -26,23 +28,24 @@ from openpyxl.formatting.rule import CellIsRule
 CRORE = 1e7
 DAYS = 365
 
-NUM = '#,##0;(#,##0)'
+NUM = '#,##0;(#,##0);-'
 PCT = '0.0%'
 MULT = '0.00"x"'
-DAYSF = '0.0'
-PS = '#,##0.00'
+DAYSF = '0.0;(0.0);-'
+PS = '#,##0.00;(#,##0.00);-'
+DATEF = 'mmm\\-yy"A"'
 
-# palette
-NAVY = '1B4F8F'
-BAND = 'DCE6F1'
-RULE = 'B7C4D6'
+# House palette, taken from the reference model pack.
+NAVY = '002060'        # section band
 WHITE = 'FFFFFF'
-INK = '1A1A1A'
-MUTED = '5B6573'
-BLUE = '0000CC'       # source input
-PLUG = '4A6FA5'       # residual derived from source totals
-RED = 'B91C1C'
-GREEN = '15803D'
+INPUT = '0000FF'       # a figure taken from the source
+INK = '000000'         # calculated in this sheet
+NOTE = '595959'        # commentary
+PLUGFILL = 'FCE4D6'    # a line derived by difference
+ACTFILL = 'F2F2F2'     # historical actual
+RULE = 'BFBFBF'
+RED = 'C00000'
+GREEN = '006100'
 
 TOP = Border(top=Side(style='thin', color=RULE))
 
@@ -68,6 +71,7 @@ class Sheet:
         self.ws, self.years, self.c0 = ws, years, c0
         self.row = 2
         self.R = {}
+        self.master = None      # row holding the master period headers
 
     def cols(self):
         return [(self.c0 + i, get_column_letter(self.c0 + i)) for i in range(len(self.years))]
@@ -76,56 +80,54 @@ class Sheet:
 
     def title(self, text, sub):
         c = self.ws.cell(self.row, 2, text)
-        c.font = Font(bold=True, size=16, color=NAVY)
+        c.font = Font(bold=True, size=14, color=INK)
         self.row += 1
         c = self.ws.cell(self.row, 2, sub)
-        c.font = Font(size=9, color=MUTED)
+        c.font = Font(size=9, color=NOTE)
         self.row += 1
         c = self.ws.cell(self.row, 2,
-                         'Blue figures come from the data source. '
-                         'Black figures are calculated in this sheet.')
-        c.font = Font(size=9, italic=True, color=MUTED)
+                         'Blue figures come from the data source. Black figures are '
+                         'calculated here. Shaded figures are derived by difference.')
+        c.font = Font(size=9, color=NOTE)
         self.row += 2
 
-    def years_header(self):
-        c = self.ws.cell(self.row, 2, 'All figures in Rs crore unless marked')
-        c.font = Font(size=9, italic=True, color=MUTED)
-        for ci, cl in self.cols():
-            c = self.ws.cell(self.row, ci, f'FY{str(self.years[ci - self.c0])[-2:]}')
-            c.font = Font(bold=True, size=11, color=WHITE)
-            c.alignment = Alignment(horizontal='right')
+    def band(self, text):
+        """A navy section band carrying the period headers, as the house pack does."""
+        last = self.c0 + len(self.years) - 1
+        for col in range(2, last + 1):
+            c = self.ws.cell(self.row, col)
             c.fill = PatternFill('solid', fgColor=NAVY)
-        self.ws.cell(self.row, 2).fill = PatternFill('solid', fgColor=NAVY)
-        self.ws.cell(self.row, 2).font = Font(size=9, italic=True, color=WHITE)
+            c.font = Font(bold=True, size=10, color=WHITE)
+        self.ws.cell(self.row, 2).value = text
+
+        for i, (ci, cl) in enumerate(self.cols()):
+            c = self.ws.cell(self.row, ci)
+            if self.master is None and i == 0:
+                c.value = datetime.date(self.years[0], 3, 31)
+            elif self.master is None:
+                prev = get_column_letter(ci - 1)
+                c.value = f'=EOMONTH({prev}{self.row},12)'
+            else:
+                c.value = f'={cl}${self.master}'
+            c.number_format = DATEF
+            c.alignment = Alignment(horizontal='right')
+        if self.master is None:
+            self.master = self.row
         self.row += 1
 
     def head(self, text):
         self.row += 1
-        last = self.c0 + len(self.years) - 1
-        for col in range(2, last + 1):
-            c = self.ws.cell(self.row, col)
-            c.fill = PatternFill('solid', fgColor=NAVY)
-            c.font = Font(bold=True, size=10.5, color=WHITE)
-            if col == 2:
-                c.value = text
-        self.row += 1
+        self.band(text)
 
     def sub(self, text):
-        last = self.c0 + len(self.years) - 1
-        for col in range(2, last + 1):
-            c = self.ws.cell(self.row, col)
-            c.fill = PatternFill('solid', fgColor=BAND)
-            c.font = Font(bold=True, size=10, color=NAVY)
-            if col == 2:
-                c.value = text
-        self.row += 1
+        self.band(text)
 
     def blank(self):
         self.row += 1
 
     def note(self, text):
         c = self.ws.cell(self.row, 2, text)
-        c.font = Font(size=9, italic=True, color=MUTED)
+        c.font = Font(size=9, color=NOTE)
         self.row += 1
 
     # ----------------------------------------------------------------- rows
@@ -134,7 +136,7 @@ class Sheet:
         c = self.ws.cell(self.row, 2, ('    ' * indent) + label)
         c.font = Font(bold=bold, italic=italic, size=10, color=colour)
 
-    def data(self, key, label, vals, indent=1, bold=False, fmt=NUM, colour=BLUE):
+    def data(self, key, label, vals, indent=1, bold=False, fmt=NUM, colour=INPUT):
         """A figure taken from the source. Blue."""
         self._label(label, indent, bold, False)
         for ci, _ in self.cols():
@@ -145,7 +147,7 @@ class Sheet:
         self.row += 1
 
     def calc(self, key, label, tpl, indent=0, bold=True, total=False,
-             fmt=NUM, italic=False, colour=INK, first_col=0):
+             fmt=NUM, italic=False, colour=INK, first_col=0, fill=None):
         """A formula. `tpl` may use {c} for the column letter and #key# for a row."""
         self._label(label, indent, bold, italic)
         for ci, cl in self.cols():
@@ -154,6 +156,8 @@ class Sheet:
             c = self.ws.cell(self.row, ci, '=' + tpl.format(c=cl, p=get_column_letter(ci - 1)))
             c.number_format = fmt
             c.font = Font(bold=bold, italic=italic, size=10, color=colour)
+            if fill:
+                c.fill = PatternFill('solid', fgColor=fill)
             if total:
                 c.border = TOP
         if total:
@@ -165,7 +169,7 @@ class Sheet:
         """Residual against a source-reported subtotal. Nothing can go missing."""
         inner = '-'.join('{c}#%s#' % p for p in parts)
         tpl = 'IF(N({c}#%s#)=0,0,{c}#%s#-%s)' % (anchor, anchor, inner)
-        self.calc(key, label, tpl, indent=indent, bold=False, colour=PLUG)
+        self.calc(key, label, tpl, indent=indent, bold=False, fill=PLUGFILL)
 
     def total_of(self, keys):
         return '+'.join('{c}#%s#' % k for k in keys)
@@ -195,7 +199,7 @@ def build_workbook(meta, income, balance, cashflow, years, out_path):
     s.title(meta.get('name') or meta['ticker'],
             f"{meta['ticker']}  |  {meta.get('basis','')}  |  Source: {meta.get('source','')}"
             f"  |  Pulled {meta.get('pulled','')}")
-    s.years_header()
+    s.note('All figures in Rs crore. Periods are financial years ending 31 March.')
 
     # =============================================== source reported anchors
     s.head('SOURCE REPORTED ANCHORS')
@@ -237,7 +241,7 @@ def build_workbook(meta, income, balance, cashflow, years, out_path):
            neg(pick(income, ['Operating Expense', 'Total Operating Expenses'], years)))
     s.calc('opresid', 'Other operating items (residual)',
            'IF(N({c}#a_ebitda#)=0,0,{c}#a_ebitda#-{c}#gross#-{c}#opex#)',
-           indent=1, bold=False, colour=PLUG)
+           indent=1, bold=False, fill=PLUGFILL)
     s.calc('ebitda', 'EBITDA', s.total_of(['gross', 'opex', 'opresid']), total=True)
     s.calc('ebitdam', 'EBITDA margin', 'IF(N({c}#rev#)=0,"",{c}#ebitda#/{c}#rev#)',
            indent=1, bold=False, italic=True, fmt=PCT)
@@ -253,13 +257,13 @@ def build_workbook(meta, income, balance, cashflow, years, out_path):
         'Interest Expense', 'Interest Expense Non Operating'], years)))
     s.calc('oinc', 'Other income and exceptional items (residual)',
            'IF(N({c}#a_pbt#)=0,0,{c}#a_pbt#-{c}#ebit#-{c}#int#)',
-           indent=1, bold=False, colour=PLUG)
+           indent=1, bold=False, fill=PLUGFILL)
     s.calc('pbt', 'Profit before tax', s.total_of(['ebit', 'int', 'oinc']), total=True)
 
     s.data('tax', 'Tax expense', neg(pick(income, ['Tax Provision', 'Income Tax Expense'], years)))
     s.calc('belowtax', 'Associates, discontinued and other (residual)',
            'IF(N({c}#a_ni#)=0,0,{c}#a_ni#-{c}#pbt#-{c}#tax#)',
-           indent=1, bold=False, colour=PLUG)
+           indent=1, bold=False, fill=PLUGFILL)
     s.calc('pat', 'PROFIT AFTER TAX', s.total_of(['pbt', 'tax', 'belowtax']), total=True)
     s.calc('npm', 'Net margin', 'IF(N({c}#rev#)=0,"",{c}#pat#/{c}#rev#)',
            indent=1, bold=False, italic=True, fmt=PCT)
@@ -290,7 +294,7 @@ def build_workbook(meta, income, balance, cashflow, years, out_path):
         'Investments And Advances', 'Long Term Equity Investment'], years))
     s.calc('othnca', 'Other non-current assets (residual)',
            'IF(N({c}#a_ta#)=0,0,{c}#a_ta#-{c}#a_ca#-{c}#ppe#-{c}#gw#-{c}#ltinv#)',
-           indent=1, bold=False, colour=PLUG)
+           indent=1, bold=False, fill=PLUGFILL)
     s.calc('tnca', 'Total non-current assets',
            s.total_of(['ppe', 'gw', 'ltinv', 'othnca']), total=True)
     s.calc('ta', 'TOTAL ASSETS', s.total_of(['tca', 'tnca']), total=True)
@@ -306,7 +310,7 @@ def build_workbook(meta, income, balance, cashflow, years, out_path):
         'Long Term Debt', 'Long Term Debt And Capital Lease Obligation'], years))
     s.calc('othncl', 'Other non-current liabilities (residual)',
            'IF(N({c}#a_tl#)=0,0,{c}#a_tl#-{c}#a_cl#-{c}#ltdebt#)',
-           indent=1, bold=False, colour=PLUG)
+           indent=1, bold=False, fill=PLUGFILL)
     s.calc('tncl', 'Total non-current liabilities', s.total_of(['ltdebt', 'othncl']), total=True)
     s.calc('tl', 'Total liabilities', s.total_of(['tcl', 'tncl']), total=True)
 
@@ -344,7 +348,7 @@ def build_workbook(meta, income, balance, cashflow, years, out_path):
     s.calc('netchg', 'Net change in cash', s.total_of(['ocf', 'icf', 'fin']), total=True)
     s.calc('fx', 'Exchange differences and other movements (residual)',
            'IF(N({c}#a_cash1#)=0,0,{c}#a_cash1#-{c}#a_cash0#-{c}#netchg#)',
-           indent=1, bold=False, colour=PLUG)
+           indent=1, bold=False, fill=PLUGFILL)
     s.calc('open', 'Opening cash', '{c}#a_cash0#', bold=False)
     s.calc('close', 'Closing cash', s.total_of(['netchg', 'fx', 'open']), total=True)
 
@@ -511,16 +515,17 @@ def build_workbook(meta, income, balance, cashflow, years, out_path):
         c.font = Font(italic=True, size=10, color=INK)
         s.R[key] = s.row
         s.row += 1
-    s.note(f'CAGR measured across {n} years, FY{str(years[0])[-2:]} to FY{str(years[-1])[-2:]}.')
+    s.note(f'CAGR measured across {n} years, '
+           f'Mar-{str(years[0])[-2:]} to Mar-{str(years[-1])[-2:]}.')
 
     # ------------------------------------------------------------- finishing
     s.resolve()
 
-    ws.column_dimensions['A'].width = 2
-    ws.column_dimensions['B'].width = 52
+    ws.column_dimensions['A'].width = 6
+    ws.column_dimensions['B'].width = 56
     for i in range(n):
-        ws.column_dimensions[get_column_letter(s.c0 + i)].width = 14
-    ws.freeze_panes = ws.cell(7, s.c0)
+        ws.column_dimensions[get_column_letter(s.c0 + i)].width = 10.63
+    ws.freeze_panes = ws.cell(s.master + 1, s.c0)
     ws.sheet_properties.tabColor = NAVY
 
     lastcol = get_column_letter(s.c0 + n - 1)
