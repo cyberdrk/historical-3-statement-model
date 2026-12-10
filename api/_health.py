@@ -1,5 +1,5 @@
 """
-GET /api/health
+The /api/health probe, routed from model.py.
 
 Builds a small workbook from fixed data inside the running deployment and
 reports what came out: the band colour, the date format, the check rows, the
@@ -13,7 +13,6 @@ import json
 import os
 import sys
 import tempfile
-from http.server import BaseHTTPRequestHandler
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -98,19 +97,3 @@ def symbol_count():
         return None
 
 
-class handler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        try:
-            payload = probe()
-        except Exception as e:
-            payload = {'ok': False, 'error': type(e).__name__, 'detail': str(e)[:300]}
-        body = json.dumps(payload, indent=2).encode()
-        self.send_response(200 if payload.get('ok') else 500)
-        self.send_header('Content-Type', 'application/json')
-        self.send_header('Content-Length', str(len(body)))
-        self.send_header('Cache-Control', 'no-store')
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, *a):
-        pass

@@ -227,6 +227,16 @@ class handler(BaseHTTPRequestHandler):
         if bare in self.STATIC:
             return self._static(bare)
 
+        # Everything under /api reaches this one function, because the runtime
+        # entrypoint is declared as api.model:handler. Route health here.
+        if bare.rstrip('/') == '/api/health':
+            try:
+                from _health import probe
+                return self._json(200, probe())
+            except Exception as e:
+                return self._json(500, {'ok': False, 'error': type(e).__name__,
+                                        'detail': str(e)[:300]})
+
         raw = ''
         if '?' in self.path:
             from urllib.parse import parse_qs
