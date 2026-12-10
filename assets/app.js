@@ -110,7 +110,9 @@
     btn.innerHTML = '<span class="spin"></span>Building ' + ticker;
     say('Pulling five years of statements and writing the formulas.', 'ok');
 
-    fetch('/api/model?ticker=' + encodeURIComponent(ticker))
+    // A unique parameter per request. Without it the CDN replays a workbook
+    // cached under the same key, which served a stale build for hours.
+    fetch('/api/model?ticker=' + encodeURIComponent(ticker) + '&t=' + Date.now())
       .then(function (r) {
         var ct = r.headers.get('content-type') || '';
         if (!r.ok || ct.indexOf('json') >= 0) {
