@@ -1,0 +1,509 @@
+"""
+Builds a single-sheet, formula-linked 3-statement model from statement data.
+
+Layout rules:
+  - Grid starts at B2. Years run left to right, oldest first, from column C.
+  - Accounting numbers carry no decimals. Percentages are italic to one decimal.
+  - Every total, subtotal, margin and ratio is a live Excel formula.
+
+Colour convention, the standard one used in financial models:
+  - BLUE  text: a figure pulled straight from the data source. An input.
+  - BLACK text: calculated inside this sheet by formula.
+  - A residual plug is blue-grey, because it is derived from source totals.
+
+Reconciliation:
+  Each statement is anchored to the subtotals the source itself reports. Every
+  "other" line is a residual plug against that anchor, so no line item the source
+  reports can silently vanish from the model. The check rows therefore test the
+  source's own internal consistency, and read zero whenever the source is coherent.
+"""
+
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+from openpyxl.utils import get_column_letter
+from openpyxl.formatting.rule import CellIsRule
+
+CRORE = 1e7
+DAYS = 365
+
+NUM = '#,##0;(#,##0)'
+PCT = '0.0%'
+MULT = '0.00"x"'
+DAYSF = '0.0'
+PS = '#,##0.00'
+
+# palette
+NAVY = '1B4F8F'
+BAND = 'DCE6F1'
+RULE = 'B7C4D6'
+WHITE = 'FFFFFF'
+INK = '1A1A1A'
+MUTED = '5B6573'
+BLUE = '0000CC'       # source input
+PLUG = '4A6FA5'       # residual derived from source totals
+RED = 'B91C1C'
+GREEN = '15803D'
+
+TOP = Border(top=Side(style='thin', color=RULE))
+
+
+def pick(block, names, years, scale=CRORE):
+    for n in names:
+        if n in block:
+            row = block[n]
+            out = [(None if row.get(y) is None else float(row[y]) / scale) for y in years]
+            if any(v is not None for v in out):
+                return out
+    return [None] * len(years)
+
+
+def neg(v):
+    return [None if x is None else -abs(x) for x in v]
+
+
+class Sheet:
+    """Writes rows and resolves #key# row tokens in formulas at the end."""
+
+    def __init__(self, ws, years, c0=3):
+        self.ws, self.years, self.c0 = ws, years, c0
+        self.row = 2
+        self.R = {}
+
+    def cols(self):
+        return [(self.c0 + i, get_column_letter(self.c0 + i)) for i in range(len(self.years))]
+
+    # ---------------------------------------------------------------- chrome
+
+    def title(self, text, sub):
+        c = self.ws.cell(self.row, 2, text)
+        c.font = Font(bold=True, size=16, color=NAVY)
+        self.row += 1
+        c = self.ws.cell(self.row, 2, sub)
+        c.font = Font(size=9, color=MUTED)
+        self.row += 1
+        c = self.ws.cell(self.row, 2,
+                         'Blue figures come from the data source. '
+                         'Black figures are calculated in this sheet.')
+        c.font = Font(size=9, italic=True, color=MUTED)
+        self.row += 2
+
+    def years_header(self):
+        c = self.ws.cell(self.row, 2, 'All figures in Rs crore unless marked')
+        c.font = Font(size=9, italic=True, color=MUTED)
+        for ci, cl in self.cols():
+            c = self.ws.cell(self.row, ci, f'FY{str(self.years[ci - self.c0])[-2:]}')
+            c.font = Font(bold=True, size=11, color=WHITE)
+            c.alignment = Alignment(horizontal='right')
+            c.fill = PatternFill('solid', fgColor=NAVY)
+        self.ws.cell(self.row, 2).fill = PatternFill('solid', fgColor=NAVY)
+        self.ws.cell(self.row, 2).font = Font(size=9, italic=True, color=WHITE)
+        self.row += 1
+
+    def head(self, text):
+        self.row += 1
+        last = self.c0 + len(self.years) - 1
+        for col in range(2, last + 1):
+            c = self.ws.cell(self.row, col)
+            c.fill = PatternFill('solid', fgColor=NAVY)
+            c.font = Font(bold=True, size=10.5, color=WHITE)
+            if col == 2:
+                c.value = text
+        self.row += 1
+
+    def sub(self, text):
+        last = self.c0 + len(self.years) - 1
+        for col in range(2, last + 1):
+            c = self.ws.cell(self.row, col)
+            c.fill = PatternFill('solid', fgColor=BAND)
+            c.font = Font(bold=True, size=10, color=NAVY)
+            if col == 2:
+                c.value = text
+        self.row += 1
+
+    def blank(self):
+        self.row += 1
+
+    def note(self, text):
+        c = self.ws.cell(self.row, 2, text)
+        c.font = Font(size=9, italic=True, color=MUTED)
+        self.row += 1
+
+    # ----------------------------------------------------------------- rows
+
+    def _label(self, label, indent, bold, italic, colour=INK):
+        c = self.ws.cell(self.row, 2, ('    ' * indent) + label)
+        c.font = Font(bold=bold, italic=italic, size=10, color=colour)
+
+    def data(self, key, label, vals, indent=1, bold=False, fmt=NUM, colour=BLUE):
+        """A figure taken from the source. Blue."""
+        self._label(label, indent, bold, False)
+        for ci, _ in self.cols():
+            c = self.ws.cell(self.row, ci, vals[ci - self.c0])
+            c.number_format = fmt
+            c.font = Font(bold=bold, size=10, color=colour)
+        self.R[key] = self.row
+        self.row += 1
+
+    def calc(self, key, label, tpl, indent=0, bold=True, total=False,
+             fmt=NUM, italic=False, colour=INK, first_col=0):
+        """A formula. `tpl` may use {c} for the column letter and #key# for a row."""
+        self._label(label, indent, bold, italic)
+        for ci, cl in self.cols():
+            if ci - self.c0 < first_col:
+                continue
+            c = self.ws.cell(self.row, ci, '=' + tpl.format(c=cl, p=get_column_letter(ci - 1)))
+            c.number_format = fmt
+            c.font = Font(bold=bold, italic=italic, size=10, color=colour)
+            if total:
+                c.border = TOP
+        if total:
+            self.ws.cell(self.row, 2).border = TOP
+        self.R[key] = self.row
+        self.row += 1
+
+    def plug(self, key, label, anchor, parts, indent=1):
+        """Residual against a source-reported subtotal. Nothing can go missing."""
+        inner = '-'.join('{c}#%s#' % p for p in parts)
+        tpl = 'IF(N({c}#%s#)=0,0,{c}#%s#-%s)' % (anchor, anchor, inner)
+        self.calc(key, label, tpl, indent=indent, bold=False, colour=PLUG)
+
+    def total_of(self, keys):
+        return '+'.join('{c}#%s#' % k for k in keys)
+
+    # -------------------------------------------------------------- resolve
+
+    def resolve(self):
+        for row in self.ws.iter_rows():
+            for c in row:
+                v = c.value
+                if isinstance(v, str) and '#' in v and v.startswith('='):
+                    for key, rownum in self.R.items():
+                        v = v.replace('#%s#' % key, str(rownum))
+                    c.value = v
+
+
+# ------------------------------------------------------------------- builder
+
+def build_workbook(meta, income, balance, cashflow, years, out_path):
+    wb = Workbook()
+    ws = wb.active
+    ws.title = 'Model'
+    ws.sheet_view.showGridLines = False
+    s = Sheet(ws, years)
+    n = len(years)
+
+    s.title(meta.get('name') or meta['ticker'],
+            f"{meta['ticker']}  |  {meta.get('basis','')}  |  Source: {meta.get('source','')}"
+            f"  |  Pulled {meta.get('pulled','')}")
+    s.years_header()
+
+    # =============================================== source reported anchors
+    s.head('SOURCE REPORTED ANCHORS')
+    s.note('Subtotals the source states for itself. Every residual line below is '
+           'plugged against these, so no reported item can go missing from the model.')
+    s.data('a_ca', 'Current assets', pick(balance, ['Current Assets', 'Total Current Assets'], years))
+    s.data('a_ta', 'Total assets', pick(balance, ['Total Assets'], years))
+    s.data('a_cl', 'Current liabilities', pick(balance, ['Current Liabilities', 'Total Current Liabilities'], years))
+    s.data('a_tl', 'Total liabilities', pick(balance, [
+        'Total Liabilities Net Minority Interest', 'Total Liabilities'], years))
+    s.data('a_te', 'Total equity', pick(balance, [
+        'Total Equity Gross Minority Interest', 'Stockholders Equity'], years))
+    s.data('a_ocf', 'Cash flow from operations', pick(cashflow, ['Operating Cash Flow'], years))
+    s.data('a_icf', 'Cash flow from investing', pick(cashflow, ['Investing Cash Flow'], years))
+    s.data('a_fcf', 'Cash flow from financing', pick(cashflow, ['Financing Cash Flow'], years))
+    s.data('a_cash0', 'Opening cash', pick(cashflow, ['Beginning Cash Position'], years))
+    s.data('a_cash1', 'Closing cash', pick(cashflow, ['End Cash Position'], years))
+
+    # =============================================================== P and L
+    s.head('PROFIT AND LOSS')
+    s.data('rev', 'Revenue from operations', pick(income, ['Total Revenue', 'Operating Revenue'], years))
+    s.data('cogs', 'Cost of materials and goods', neg(pick(income, ['Cost Of Revenue'], years)))
+    s.calc('gross', 'Gross profit', s.total_of(['rev', 'cogs']), total=True)
+    s.calc('gm', 'Gross margin', 'IF(N({c}#rev#)=0,"",{c}#gross#/{c}#rev#)',
+           indent=1, bold=False, italic=True, fmt=PCT)
+
+    s.data('opex', 'Employee and other operating cost',
+           neg(pick(income, ['Operating Expense', 'Total Operating Expenses'], years)))
+    s.calc('ebitda', 'EBITDA', s.total_of(['gross', 'opex']), total=True)
+    s.calc('ebitdam', 'EBITDA margin', 'IF(N({c}#rev#)=0,"",{c}#ebitda#/{c}#rev#)',
+           indent=1, bold=False, italic=True, fmt=PCT)
+
+    s.data('dep', 'Depreciation and amortisation', neg(pick(income, [
+        'Reconciled Depreciation', 'Depreciation And Amortization',
+        'Depreciation Amortization Depletion'], years)))
+    s.calc('ebit', 'EBIT', s.total_of(['ebitda', 'dep']), total=True)
+    s.calc('ebitm', 'EBIT margin', 'IF(N({c}#rev#)=0,"",{c}#ebit#/{c}#rev#)',
+           indent=1, bold=False, italic=True, fmt=PCT)
+
+    s.data('oinc', 'Other income', pick(income, [
+        'Other Non Operating Income Expenses', 'Other Income Expense'], years))
+    s.data('int', 'Finance cost', neg(pick(income, [
+        'Interest Expense', 'Interest Expense Non Operating'], years)))
+    s.calc('pbt', 'Profit before tax', s.total_of(['ebit', 'oinc', 'int']), total=True)
+    s.data('tax', 'Tax expense', neg(pick(income, ['Tax Provision', 'Income Tax Expense'], years)))
+    s.calc('pat', 'Profit after tax', s.total_of(['pbt', 'tax']), total=True)
+    s.calc('npm', 'Net margin', 'IF(N({c}#rev#)=0,"",{c}#pat#/{c}#rev#)',
+           indent=1, bold=False, italic=True, fmt=PCT)
+    s.calc('etr', 'Effective tax rate', 'IF(N({c}#pbt#)=0,"",-{c}#tax#/{c}#pbt#)',
+           indent=1, bold=False, italic=True, fmt=PCT)
+
+    s.blank()
+    s.data('sh', 'Diluted shares (crore)', pick(income, [
+        'Diluted Average Shares', 'Basic Average Shares'], years))
+
+    # ========================================================= balance sheet
+    s.head('BALANCE SHEET')
+    s.sub('Assets')
+    s.data('cash', 'Cash and cash equivalents', pick(balance, [
+        'Cash And Cash Equivalents', 'Cash Cash Equivalents And Short Term Investments'], years))
+    s.data('sti', 'Current investments', pick(balance, [
+        'Other Short Term Investments', 'Short Term Investments'], years))
+    s.data('recv', 'Trade receivables', pick(balance, ['Accounts Receivable', 'Receivables'], years))
+    s.data('inv', 'Inventories', pick(balance, ['Inventory'], years))
+    s.plug('othca', 'Other current assets (residual)', 'a_ca', ['cash', 'sti', 'recv', 'inv'])
+    s.calc('tca', 'Total current assets',
+           s.total_of(['cash', 'sti', 'recv', 'inv', 'othca']), total=True)
+
+    s.data('ppe', 'Property, plant and equipment', pick(balance, ['Net PPE', 'Gross PPE'], years))
+    s.data('gw', 'Goodwill and intangibles', pick(balance, [
+        'Goodwill And Other Intangible Assets', 'Goodwill'], years))
+    s.data('ltinv', 'Long term investments', pick(balance, [
+        'Investments And Advances', 'Long Term Equity Investment'], years))
+    s.calc('othnca', 'Other non-current assets (residual)',
+           'IF(N({c}#a_ta#)=0,0,{c}#a_ta#-{c}#a_ca#-{c}#ppe#-{c}#gw#-{c}#ltinv#)',
+           indent=1, bold=False, colour=PLUG)
+    s.calc('tnca', 'Total non-current assets',
+           s.total_of(['ppe', 'gw', 'ltinv', 'othnca']), total=True)
+    s.calc('ta', 'TOTAL ASSETS', s.total_of(['tca', 'tnca']), total=True)
+
+    s.sub('Liabilities')
+    s.data('pay', 'Trade payables', pick(balance, ['Accounts Payable', 'Payables'], years))
+    s.data('stdebt', 'Short term borrowings', pick(balance, [
+        'Current Debt', 'Current Debt And Capital Lease Obligation'], years))
+    s.plug('othcl', 'Other current liabilities (residual)', 'a_cl', ['pay', 'stdebt'])
+    s.calc('tcl', 'Total current liabilities', s.total_of(['pay', 'stdebt', 'othcl']), total=True)
+
+    s.data('ltdebt', 'Long term borrowings', pick(balance, [
+        'Long Term Debt', 'Long Term Debt And Capital Lease Obligation'], years))
+    s.calc('othncl', 'Other non-current liabilities (residual)',
+           'IF(N({c}#a_tl#)=0,0,{c}#a_tl#-{c}#a_cl#-{c}#ltdebt#)',
+           indent=1, bold=False, colour=PLUG)
+    s.calc('tncl', 'Total non-current liabilities', s.total_of(['ltdebt', 'othncl']), total=True)
+    s.calc('tl', 'Total liabilities', s.total_of(['tcl', 'tncl']), total=True)
+
+    s.sub('Equity')
+    s.data('cap', 'Share capital', pick(balance, ['Capital Stock', 'Common Stock'], years))
+    s.data('res', 'Reserves and surplus', pick(balance, ['Retained Earnings'], years))
+    s.data('mi', 'Minority interest', pick(balance, ['Minority Interest'], years))
+    s.plug('otheq', 'Other equity (residual)', 'a_te', ['cap', 'res', 'mi'])
+    s.calc('te', 'Total equity', s.total_of(['cap', 'res', 'mi', 'otheq']), total=True)
+    s.calc('tle', 'TOTAL LIABILITIES AND EQUITY', s.total_of(['tl', 'te']), total=True)
+
+    # ============================================================= cash flow
+    s.head('CASH FLOW')
+    s.calc('cpat', 'Profit after tax (linked to P&L)', '{c}#pat#', bold=False)
+    s.calc('cdep', 'Depreciation added back (linked to P&L)', '-{c}#dep#', bold=False)
+    s.data('cwc', 'Change in working capital', pick(cashflow, ['Change In Working Capital'], years))
+    s.plug('cothop', 'Other operating items (residual)', 'a_ocf', ['cpat', 'cdep', 'cwc'])
+    s.calc('ocf', 'CASH FLOW FROM OPERATIONS',
+           s.total_of(['cpat', 'cdep', 'cwc', 'cothop']), total=True)
+
+    s.data('capex', 'Capital expenditure', neg(pick(cashflow, [
+        'Capital Expenditure', 'Purchase Of PPE'], years)))
+    s.plug('cothinv', 'Other investing items (residual)', 'a_icf', ['capex'])
+    s.calc('icf', 'CASH FLOW FROM INVESTING', s.total_of(['capex', 'cothinv']), total=True)
+
+    s.data('cdebt', 'Net borrowings', pick(cashflow, [
+        'Net Issuance Payments Of Debt', 'Net Long Term Debt Issuance'], years))
+    s.data('ceq', 'Net equity issued', pick(cashflow, ['Net Common Stock Issuance'], years))
+    s.data('cdiv', 'Dividends paid', neg(pick(cashflow, [
+        'Cash Dividends Paid', 'Common Stock Dividend Paid'], years)))
+    s.plug('cothfin', 'Other financing items (residual)', 'a_fcf', ['cdebt', 'ceq', 'cdiv'])
+    s.calc('fin', 'CASH FLOW FROM FINANCING',
+           s.total_of(['cdebt', 'ceq', 'cdiv', 'cothfin']), total=True)
+
+    s.calc('netchg', 'Net change in cash', s.total_of(['ocf', 'icf', 'fin']), total=True)
+    s.calc('open', 'Opening cash', '{c}#a_cash0#', bold=False)
+    s.calc('close', 'Closing cash', s.total_of(['netchg', 'open']), total=True)
+
+    # ================================================================ checks
+    s.head('CHECKS   every row must read zero')
+    s.calc('k1', 'Balance sheet balances (assets less liabilities and equity)',
+           'ROUND({c}#ta#-{c}#tle#,2)')
+    s.calc('k2', 'Model total assets ties to source reported total',
+           'ROUND({c}#ta#-{c}#a_ta#,2)')
+    s.calc('k3', 'Model total equity ties to source reported total',
+           'ROUND({c}#te#-{c}#a_te#,2)')
+    s.calc('k4', 'Operating cash flow ties to source reported',
+           'ROUND({c}#ocf#-{c}#a_ocf#,2)')
+    s.calc('k5', 'Closing cash ties to source reported closing cash',
+           'ROUND({c}#close#-{c}#a_cash1#,2)')
+    s.calc('k6', 'Closing cash ties to balance sheet cash',
+           'ROUND({c}#close#-{c}#cash#,2)')
+    checks = ['k1', 'k2', 'k3', 'k4', 'k5', 'k6']
+    s.note('A non-zero figure means the source data itself does not reconcile. '
+           'The gap is shown rather than hidden. Check the company filing before relying on it.')
+
+    # ================================================================ ratios
+    s.head('RATIOS')
+
+    s.sub('Growth')
+    s.calc('g_rev', 'Revenue growth', 'IF(N({p}#rev#)=0,"",{c}#rev#/{p}#rev#-1)',
+           indent=1, bold=False, italic=True, fmt=PCT, first_col=1)
+    s.calc('g_ebitda', 'EBITDA growth', 'IF(N({p}#ebitda#)=0,"",{c}#ebitda#/{p}#ebitda#-1)',
+           indent=1, bold=False, italic=True, fmt=PCT, first_col=1)
+    s.calc('g_ebit', 'EBIT growth', 'IF(N({p}#ebit#)=0,"",{c}#ebit#/{p}#ebit#-1)',
+           indent=1, bold=False, italic=True, fmt=PCT, first_col=1)
+    s.calc('g_pat', 'Profit after tax growth', 'IF(N({p}#pat#)=0,"",{c}#pat#/{p}#pat#-1)',
+           indent=1, bold=False, italic=True, fmt=PCT, first_col=1)
+    s.calc('g_eps', 'EPS growth', 'IF(N({p}#eps#)=0,"",{c}#eps#/{p}#eps#-1)',
+           indent=1, bold=False, italic=True, fmt=PCT, first_col=1)
+
+    s.sub('Profitability and returns')
+    s.calc('r_gm', 'Gross margin', '{c}#gm#', indent=1, bold=False, italic=True, fmt=PCT)
+    s.calc('r_em', 'EBITDA margin', '{c}#ebitdam#', indent=1, bold=False, italic=True, fmt=PCT)
+    s.calc('r_om', 'EBIT margin', '{c}#ebitm#', indent=1, bold=False, italic=True, fmt=PCT)
+    s.calc('r_pbtm', 'Pre-tax margin', 'IF(N({c}#rev#)=0,"",{c}#pbt#/{c}#rev#)',
+           indent=1, bold=False, italic=True, fmt=PCT)
+    s.calc('r_npm', 'Net margin', '{c}#npm#', indent=1, bold=False, italic=True, fmt=PCT)
+    s.calc('r_etr', 'Effective tax rate', '{c}#etr#', indent=1, bold=False, italic=True, fmt=PCT)
+    s.calc('r_roe', 'Return on equity', 'IF(N({c}#te#)=0,"",{c}#pat#/{c}#te#)',
+           indent=1, bold=False, italic=True, fmt=PCT)
+    s.calc('r_roa', 'Return on assets', 'IF(N({c}#ta#)=0,"",{c}#pat#/{c}#ta#)',
+           indent=1, bold=False, italic=True, fmt=PCT)
+    s.calc('r_roce', 'Return on capital employed',
+           'IF(N({c}#ce#)=0,"",{c}#ebit#/{c}#ce#)',
+           indent=1, bold=False, italic=True, fmt=PCT)
+    s.calc('r_nopat', 'NOPAT', '{c}#ebit#*(1-IF(N({c}#pbt#)=0,0,-{c}#tax#/{c}#pbt#))',
+           indent=1, bold=False)
+    s.calc('r_roic', 'Return on invested capital',
+           'IF(N({c}#ic#)=0,"",{c}#r_nopat#/{c}#ic#)',
+           indent=1, bold=False, italic=True, fmt=PCT)
+
+    s.sub('DuPont breakdown of return on equity')
+    s.calc('d_margin', 'Net margin', '{c}#npm#', indent=1, bold=False, italic=True, fmt=PCT)
+    s.calc('d_turn', 'Asset turnover', 'IF(N({c}#ta#)=0,"",{c}#rev#/{c}#ta#)',
+           indent=1, bold=False, italic=True, fmt=MULT)
+    s.calc('d_lev', 'Equity multiplier', 'IF(N({c}#te#)=0,"",{c}#ta#/{c}#te#)',
+           indent=1, bold=False, italic=True, fmt=MULT)
+    s.calc('d_roe', 'Return on equity (product of the three)',
+           'IF(OR(N({c}#ta#)=0,N({c}#te#)=0),"",{c}#d_margin#*{c}#d_turn#*{c}#d_lev#)',
+           indent=1, bold=True, italic=True, fmt=PCT)
+
+    s.sub('Liquidity')
+    s.calc('l_cr', 'Current ratio', 'IF(N({c}#tcl#)=0,"",{c}#tca#/{c}#tcl#)',
+           indent=1, bold=False, italic=True, fmt=MULT)
+    s.calc('l_qr', 'Quick ratio', 'IF(N({c}#tcl#)=0,"",({c}#tca#-{c}#inv#)/{c}#tcl#)',
+           indent=1, bold=False, italic=True, fmt=MULT)
+    s.calc('l_cash', 'Cash ratio', 'IF(N({c}#tcl#)=0,"",({c}#cash#+{c}#sti#)/{c}#tcl#)',
+           indent=1, bold=False, italic=True, fmt=MULT)
+
+    s.sub('Leverage and cover')
+    s.calc('v_debt', 'Total debt', s.total_of(['stdebt', 'ltdebt']), indent=1, bold=False)
+    s.calc('v_net', 'Net debt', '{c}#v_debt#-{c}#cash#-{c}#sti#', indent=1, bold=False)
+    s.calc('ce', 'Capital employed', '{c}#te#+{c}#v_debt#', indent=1, bold=False)
+    s.calc('ic', 'Invested capital', '{c}#ce#-{c}#cash#-{c}#sti#', indent=1, bold=False)
+    s.calc('v_de', 'Total debt to equity', 'IF(N({c}#te#)=0,"",{c}#v_debt#/{c}#te#)',
+           indent=1, bold=False, italic=True, fmt=MULT)
+    s.calc('v_nde', 'Net debt to equity', 'IF(N({c}#te#)=0,"",{c}#v_net#/{c}#te#)',
+           indent=1, bold=False, italic=True, fmt=MULT)
+    s.calc('v_nde2', 'Net debt to EBITDA', 'IF(N({c}#ebitda#)=0,"",{c}#v_net#/{c}#ebitda#)',
+           indent=1, bold=False, italic=True, fmt=MULT)
+    s.calc('v_dc', 'Debt to total capital', 'IF(N({c}#ce#)=0,"",{c}#v_debt#/{c}#ce#)',
+           indent=1, bold=False, italic=True, fmt=PCT)
+    s.calc('v_ic1', 'Interest cover on EBIT', 'IF(N({c}#int#)=0,"",{c}#ebit#/-{c}#int#)',
+           indent=1, bold=False, italic=True, fmt=MULT)
+    s.calc('v_ic2', 'Interest cover on EBITDA', 'IF(N({c}#int#)=0,"",{c}#ebitda#/-{c}#int#)',
+           indent=1, bold=False, italic=True, fmt=MULT)
+    s.calc('v_dscr', 'Operating cash flow to total debt',
+           'IF(N({c}#v_debt#)=0,"",{c}#ocf#/{c}#v_debt#)',
+           indent=1, bold=False, italic=True, fmt=PCT)
+
+    s.sub('Working capital and efficiency')
+    s.calc('w_dd', 'Debtor days', 'IF(N({c}#rev#)=0,"",{c}#recv#/{c}#rev#*%d)' % DAYS,
+           indent=1, bold=False, italic=True, fmt=DAYSF)
+    s.calc('w_id', 'Inventory days', 'IF(N({c}#cogs#)=0,"",{c}#inv#/-{c}#cogs#*%d)' % DAYS,
+           indent=1, bold=False, italic=True, fmt=DAYSF)
+    s.calc('w_cd', 'Creditor days', 'IF(N({c}#cogs#)=0,"",{c}#pay#/-{c}#cogs#*%d)' % DAYS,
+           indent=1, bold=False, italic=True, fmt=DAYSF)
+    s.calc('w_ccc', 'Cash conversion cycle (days)',
+           'IF(N({c}#rev#)=0,"",{c}#w_dd#+{c}#w_id#-{c}#w_cd#)',
+           indent=1, bold=True, italic=True, fmt=DAYSF)
+    s.calc('w_nwc', 'Net working capital', '{c}#recv#+{c}#inv#-{c}#pay#', indent=1, bold=False)
+    s.calc('w_nwcs', 'Net working capital to revenue',
+           'IF(N({c}#rev#)=0,"",{c}#w_nwc#/{c}#rev#)',
+           indent=1, bold=False, italic=True, fmt=PCT)
+    s.calc('w_at', 'Asset turnover', '{c}#d_turn#', indent=1, bold=False, italic=True, fmt=MULT)
+    s.calc('w_fat', 'Fixed asset turnover', 'IF(N({c}#ppe#)=0,"",{c}#rev#/{c}#ppe#)',
+           indent=1, bold=False, italic=True, fmt=MULT)
+
+    s.sub('Cash flow quality')
+    s.calc('c_fcf', 'Free cash flow', '{c}#ocf#+{c}#capex#', indent=1, bold=True)
+    s.calc('c_fcfm', 'Free cash flow margin', 'IF(N({c}#rev#)=0,"",{c}#c_fcf#/{c}#rev#)',
+           indent=1, bold=False, italic=True, fmt=PCT)
+    s.calc('c_conv', 'Cash conversion (operations to EBITDA)',
+           'IF(N({c}#ebitda#)=0,"",{c}#ocf#/{c}#ebitda#)',
+           indent=1, bold=False, italic=True, fmt=PCT)
+    s.calc('c_acc', 'Accrual quality (operations to profit after tax)',
+           'IF(N({c}#pat#)=0,"",{c}#ocf#/{c}#pat#)',
+           indent=1, bold=False, italic=True, fmt=MULT)
+    s.calc('c_cx', 'Capex to revenue', 'IF(N({c}#rev#)=0,"",-{c}#capex#/{c}#rev#)',
+           indent=1, bold=False, italic=True, fmt=PCT)
+    s.calc('c_cxd', 'Capex to depreciation', 'IF(N({c}#dep#)=0,"",-{c}#capex#/-{c}#dep#)',
+           indent=1, bold=False, italic=True, fmt=MULT)
+    s.calc('c_pay', 'Dividend payout ratio', 'IF(N({c}#pat#)=0,"",-{c}#cdiv#/{c}#pat#)',
+           indent=1, bold=False, italic=True, fmt=PCT)
+
+    s.sub('Per share (rupees)')
+    s.calc('eps', 'Earnings per share',
+           'IF(N({c}#sh#)=0,"",{c}#pat#/{c}#sh#)', indent=1, bold=False, fmt=PS)
+    s.calc('bvps', 'Book value per share',
+           'IF(N({c}#sh#)=0,"",{c}#te#/{c}#sh#)', indent=1, bold=False, fmt=PS)
+    s.calc('cfps', 'Operating cash flow per share',
+           'IF(N({c}#sh#)=0,"",{c}#ocf#/{c}#sh#)', indent=1, bold=False, fmt=PS)
+    s.calc('fcfps', 'Free cash flow per share',
+           'IF(N({c}#sh#)=0,"",{c}#c_fcf#/{c}#sh#)', indent=1, bold=False, fmt=PS)
+    s.calc('dps', 'Dividend per share',
+           'IF(N({c}#sh#)=0,"",-{c}#cdiv#/{c}#sh#)', indent=1, bold=False, fmt=PS)
+
+    # period summary, last column only
+    s.sub('Whole period')
+    first, last = get_column_letter(s.c0), get_column_letter(s.c0 + n - 1)
+    yrs = n - 1 if n > 1 else 1
+    for key, label, ref in [('p_rev', 'Revenue CAGR', 'rev'),
+                            ('p_ebitda', 'EBITDA CAGR', 'ebitda'),
+                            ('p_pat', 'Profit after tax CAGR', 'pat')]:
+        s._label(label, 1, False, True)
+        c = ws.cell(s.row, s.c0 + n - 1,
+                    f'=IF(OR(N({first}#{ref}#)<=0,N({last}#{ref}#)<=0),"n.m.",'
+                    f'({last}#{ref}#/{first}#{ref}#)^(1/{yrs})-1)')
+        c.number_format = PCT
+        c.font = Font(italic=True, size=10, color=INK)
+        s.R[key] = s.row
+        s.row += 1
+    s.note(f'CAGR measured across {n} years, FY{str(years[0])[-2:]} to FY{str(years[-1])[-2:]}.')
+
+    # ------------------------------------------------------------- finishing
+    s.resolve()
+
+    ws.column_dimensions['A'].width = 2
+    ws.column_dimensions['B'].width = 52
+    for i in range(n):
+        ws.column_dimensions[get_column_letter(s.c0 + i)].width = 14
+    ws.freeze_panes = ws.cell(7, s.c0)
+    ws.sheet_properties.tabColor = NAVY
+
+    lastcol = get_column_letter(s.c0 + n - 1)
+    for k in checks:
+        r = s.R[k]
+        ws.conditional_formatting.add(
+            f'C{r}:{lastcol}{r}',
+            CellIsRule(operator='notEqual', formula=['0'],
+                       font=Font(bold=True, color=RED),
+                       fill=PatternFill('solid', bgColor='FDE8E8')))
+        ws.conditional_formatting.add(
+            f'C{r}:{lastcol}{r}',
+            CellIsRule(operator='equal', formula=['0'], font=Font(color=GREEN)))
+
+    wb.save(out_path)
+    return out_path

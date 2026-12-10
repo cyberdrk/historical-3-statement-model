@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NSE 3-Statement Model Builder</title>
+<meta name="description" content="Type an NSE ticker. Download a linked three-statement Excel model covering the last five years.">
+<meta name="referrer" content="no-referrer">
+<link rel="stylesheet" href="assets/app.css">
+</head>
+<body>
+<div class="wrap">
+  <h1>NSE three-statement model builder</h1>
+  <p class="lede">Type an NSE ticker. Get a single-sheet Excel model of the last five years, with the profit and loss, balance sheet and cash flow linked by live formulas.</p>
+
+  <div class="card">
+    <label for="t">NSE ticker</label>
+    <div class="combo">
+      <input id="t" type="text" autocomplete="off" autocapitalize="characters"
+             spellcheck="false" placeholder="RELIANCE" aria-autocomplete="list"
+             aria-controls="s" role="combobox" aria-expanded="false">
+      <ul class="sugg" id="s" role="listbox"></ul>
+    </div>
+    <button id="go">Build model</button>
+    <div class="msg" id="m" role="status" aria-live="polite"></div>
+  </div>
+
+  <div class="note">
+    Figures come from a third-party data feed. They have not been read off the company filing. The sheet carries
+    four check rows that show any failure to reconcile. Verify against the filing before you
+    rely on it. This is not investment advice.
+  </div>
+
+  <details>
+    <summary>What the sheet contains</summary>
+    <ul>
+      <li>All three statements stacked on one sheet, years running left to right, oldest first.</li>
+      <li>Every total, subtotal, margin and ratio is a live Excel formula.</li>
+      <li>Profit after tax and depreciation on the cash flow are cell links back to the profit and loss.</li>
+      <li>Four check rows: balance sheet balance, closing cash against balance sheet cash, cash flow addition, and built-up totals against the totals the source reports. Any non-zero figure turns red.</li>
+      <li>Return on equity, return on capital employed, net debt to equity, interest cover, cash conversion and revenue growth.</li>
+      <li>Figures in rupees crore, no decimals. Percentages to one decimal in italics.</li>
+    </ul>
+  </details>
+
+  <details>
+    <summary>Limits worth knowing</summary>
+    <ul>
+      <li>Five annual years, which is what the feed returns. No quarterly data yet.</li>
+      <li>The feed does not label standalone against consolidated. Picking between them needs a different data source and is planned next.</li>
+      <li>Banks, insurers and non-bank lenders report on a different format. The model maps them poorly. Treat those outputs with suspicion.</li>
+      <li>Ten models per hour per visitor. Each ticker is cached for 24 hours.</li>
+    </ul>
+  </details>
+
+  <footer>
+    Built as an open project. <a id="repo" href="#">Source on GitHub</a>.
+  </footer>
+</div>
+
+<script src="assets/app.js" defer></script>
+</body>
+</html>
